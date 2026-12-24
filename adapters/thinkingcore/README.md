@@ -45,4 +45,4 @@ Schreibt ein Modell Dateien aus JavaScript, beendet ein Backtick im Inhalt das T
 - `state` zwischen Skripten und `answer()`, also die Einbindung in die Agentenschleife
 - Packs, die Funktionen im Runtime ablegen oder goja-Werte zurückgeben
 - `writeFile`, `editFile`, `readFile`, `exec` und `grep`: Coding-Agenten nutzen sie am häufigsten
-- ein Vergleich mit echten Modellen: Python gegen JavaScript ist noch nie gemessen worden
+- ein Vergleich ganzer Läufe mit echten Modellen. Beim Schreiben von Dateien zeigte ein [erster Test](bench/write/RESULT.md) keinen Vorteil für Python
