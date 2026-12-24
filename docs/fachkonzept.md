@@ -225,7 +225,7 @@ tools.Func(`def get_order(order_id: int) -> dict[str, str]: ...`, getOrder)
 | eingebaute Typen und Funktionen (unveränderlich) | Host-Bindungen, Ausgabe, Zähler |
 | Worker-Prozesse | Worker nach Limit durch das Betriebssystem, Panic oder Protokollfehler |
 
-Eine neue Sandbox soll so günstig sein, dass es keinen Grund gibt, eine benutzte zu „säubern“. Worker werden zusätzlich nach N Läufen oder bei erhöhtem Grundspeicher ersetzt. Optional bleibt ein Worker fest bei einem Mandanten.
+Eine neue Sandbox soll so günstig sein, dass es keinen Grund gibt, eine benutzte zu „säubern“. Worker werden zusätzlich nach N Läufen ersetzt. Mit N = 1 bekommt jeder Lauf einen neuen Prozess. Eine Sitzung behält ihren Worker allein, danach wird er beendet.
 
 ### 6.3 Ablauf eines Laufs
 
@@ -271,6 +271,8 @@ Der **Pool-Manager** ist Teil der gpy-Bibliothek und läuft in der Anwendung. Ei
 4. **Container:** Endet der Container, enden auch alle Prozesse darin.
 
 Worker starten selbst keine weiteren Prozesse.
+
+**Stand der Umsetzung:** 1 bis 3 sind umgesetzt, unter Linux mit `Pdeathsig`. Zusätzlich überwacht jeder Worker seinen eigenen Heap und beendet sich, wenn dieser weit über das Limit wächst. Core-Dumps und das Schreiben von Dateien sind im Worker per `rlimit` gesperrt. seccomp und eine cgroup pro Worker fehlen noch.
 
 ## 7. Messen und Begrenzen
 
@@ -394,8 +396,8 @@ Eine `.gpyc`-Datei enthält Bytecode, alle lokalen Module, die gpy-Version und e
 
 1. **Kern (umgesetzt):** Parser, Compiler, VM und Limits, dazu CLI und Vergleichstests gegen CPython
 2. **Prüfung (umgesetzt, erste Fassung):** Lint, Typprüfung, Host-Signaturen, `.gpyc`
-3. **Pool im Prozess:** Zulassung, Quoten, Messwerte, Sitzungen
-4. **Worker-Prozesse:** Protokoll, Härtung, Angriffstests. **Erst danach für fremden Code mehrerer Mandanten freigeben.**
+3. **Pool im Prozess (umgesetzt):** Zulassung, Quoten, Messwerte, Sitzungen
+4. **Worker-Prozesse (umgesetzt bis auf seccomp, cgroups und Lasttest):** Protokoll, Härtung, Angriffstests. **Erst nach vollständigem Abschluss für fremden Code mehrerer Mandanten freigeben.**
 5. **Ausbau:** Journal für Freigaben, weitere Module nach Bedarf
 
 Das größte Risiko war die Speichermessung. Ein Test vergleicht sie für 31 Objektarten mit dem echten Go-Heap. Der echte Verbrauch darf die Schätzung dabei höchstens um 20 % übersteigen.

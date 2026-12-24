@@ -36,6 +36,6 @@ func FuzzDecode(f *testing.F) {
 				t.Fatal(err)
 			}
 		}
-		ReadFrame(bufio.NewReader(bytes.NewReader(b)), 1<<20)
+		ReadFrame(bufio.NewReader(bytes.NewReader(b)), func() int64 { return 1 << 20 })
 	})
 }

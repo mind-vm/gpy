@@ -167,7 +167,7 @@ func (x *exchange) toGo(v Value) (any, error) {
 	case *floatTag:
 		return v.f(), nil
 	case *BigInt:
-		return new(big.Int).Set(o.i), nil
+		return new(big.Int).Set(o.i), x.spend(o.i.BitLen() / 8)
 	case *Str:
 		return o.s, x.spend(len(o.s))
 	case *Bytes:
@@ -261,7 +261,13 @@ func (vm *VM) ResultToGo(v Value) (any, error) {
 	g, err := vm.ToGo(v)
 	if vm.isExc(err, excTypeError) || vm.isExc(err, excRecursionError) {
 		s, err := vm.repr(v)
-		return s, err
+		if err == nil && vm.lim.Exchange > 0 && int64(len(s)) > vm.lim.Exchange {
+			err = vm.raise(excValueError, "result is too large (limit %d bytes)", vm.lim.Exchange)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return s, nil
 	}
 	return g, err
 }

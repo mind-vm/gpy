@@ -5,9 +5,10 @@ Ein Python-Interpreter in reinem Go. Er führt Skripte von KI-Agenten in einer S
 - **Kein Zugriff nach außen:** keine Dateien, kein Netzwerk, keine Umgebungsvariablen. Skripte erreichen nur die Funktionen, die die Anwendung bereitstellt.
 - **Limits pro Lauf:** Speicher, Schritte, Rechenzeit, Gesamtzeit, Rekursion, Ausgabe und Host-Aufrufe
 - **Prüfung vor dem Start:** Lint und Typen
+- **Pool:** Worker-Prozesse, Grenzen pro Mandant, faire Warteschlange, Sitzungen
 - **Ein Binary:** ausführen, prüfen, kompilieren und testen
 
-> **Status: früher Stand.** Die Läufe sind im Prozess der Anwendung isoliert. Das getrennte Worker-Modell aus dem [Fachkonzept](docs/fachkonzept.md) fehlt noch. Ein unentdeckter Fehler im Interpreter kann deshalb die ganze Anwendung beenden. Für fremden Code mehrerer Mandanten ist gpy noch nicht freigegeben.
+> **Status: früher Stand.** Der Pool führt Skripte in getrennten Worker-Prozessen aus. Ein Absturz des Interpreters trifft dann nur den einen Lauf. `Program.Run` läuft dagegen im Prozess der Anwendung und ist nur für vertrauenswürdige Skripte gedacht. Vor dem Einsatz mit fremdem Code mehrerer Mandanten fehlen noch eine unabhängige Sicherheitsprüfung, ein Lasttest und eine Begrenzung der Worker durch das Betriebssystem (seccomp, cgroup). Details im [Fachkonzept](docs/fachkonzept.md).
 
 ## Kommandozeile
 
@@ -48,6 +49,39 @@ res, err := prog.Run(ctx, gpy.RunOptions{
 - `res` ist auch bei Fehlern gefüllt. So ist sichtbar, welche Host-Funktionen schon gelaufen sind.
 - Fehlertexte von Host-Funktionen sieht das Skript. Sie dürfen keine internen Details enthalten.
 - `.gpyc`-Dateien nur laden, wenn sie selbst erzeugt wurden. Die Prüfsumme schützt nicht vor Manipulation.
+
+## Pool für viele Mandanten
+
+```go
+func main() {
+    gpy.WorkerMain() // muss der erste Aufruf in main sein
+
+    pool, err := gpy.NewPool(gpy.PoolConfig{
+        MaxConcurrent:    8,
+        MemoryBudget:     512 << 20,     // Summe der Speicherlimits aller Läufe
+        TenantConcurrent: 2,
+        TenantSteps:      2_000_000_000, // pro Minute
+    })
+    // ...
+    defer pool.Close(shutdownCtx)
+
+    res, err := pool.Run(ctx, gpy.Job{
+        Tenant: tenantID, Name: "script.py", Source: src, Check: true,
+        RunOptions: gpy.RunOptions{Host: host},
+    })
+}
+```
+
+- Die Worker sind dasselbe Programm, das sich selbst noch einmal startet. `WorkerMain` erkennt das und kehrt im Worker nie zurück. Davor darf nichts anderes passieren.
+- Host-Funktionen laufen weiterhin direkt in der Anwendung. Der Worker schickt nur Name und Argumente über eine Pipe.
+- Der Pool startet, überwacht und ersetzt die Worker. Nach `Close` ist keiner mehr übrig. Stirbt die Anwendung ohne `Close`, beenden sich die Worker selbst.
+- Fremde Skripte als `Source` übergeben, nicht als `Program`. Dann liest auch der Parser sie erst im Worker.
+- `MaxRuns: 1` gibt jedem Lauf einen neuen Prozess. Das kostet rund 5 ms pro Lauf, ein wiederverwendeter Worker rund 0,03 ms (gemessen auf einem Mac).
+- `pool.Session` öffnet eine Sitzung, deren Variablen zwischen Läufen erhalten bleiben. Jede Sitzung hat einen eigenen Prozess. Ein erreichtes Limit beendet sie.
+- Eigene Fehler: `ErrBusy`, `ErrClosed`, `ErrSessionLost`, `*QuotaError`, `*CheckError`, `*WorkerError`
+- `pool.Stats()` und `PoolConfig.OnRun` liefern Messwerte für das Monitoring.
+- In Tests gehört `gpy.WorkerMain()` in `TestMain`.
+- `Isolation: gpy.InProcess` verzichtet auf Worker, mit denselben Regeln für Zulassung und Quoten.
 
 ## Sprachumfang
 

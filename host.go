@@ -114,7 +114,8 @@ var (
 	errType = reflect.TypeFor[error]()
 )
 
-func newHostFunc(signature string, fn any) (*hostFunc, error) {
+// parseSignature parses a Python function signature.
+func parseSignature(signature string) (*hostFunc, error) {
 	sig := strings.TrimSpace(signature)
 	src := strings.TrimSpace(strings.TrimSuffix(sig, "..."))
 	src = strings.TrimSuffix(src, ":") + ": pass\n"
@@ -132,6 +133,15 @@ func newHostFunc(signature string, fn any) (*hostFunc, error) {
 	if def.Args.Vararg != nil || def.Args.Kwarg != nil {
 		return nil, fmt.Errorf("gpy: %s: *args and **kwargs are not supported in host functions", def.Name)
 	}
+	return &hostFunc{name: def.Name, def: def, sig: strings.TrimSuffix(src, " pass\n") + " ..."}, nil
+}
+
+func newHostFunc(signature string, fn any) (*hostFunc, error) {
+	f, err := parseSignature(signature)
+	if err != nil {
+		return nil, err
+	}
+	def := f.def
 	params := append(append([]syntax.Arg{}, def.Args.Params...), def.Args.KwOnly...)
 	defaults := make([]any, len(params))
 	for i, p := range params {
@@ -159,7 +169,6 @@ func newHostFunc(signature string, fn any) (*hostFunc, error) {
 	if n := t.NumOut(); n > 2 || n == 2 && !hasErr {
 		return nil, fmt.Errorf("gpy: %s: Go function must return (T, error), T, error or nothing", def.Name)
 	}
-	f := &hostFunc{name: def.Name, def: def, sig: strings.TrimSuffix(src, " pass\n") + " ..."}
 	f.call = func(ctx context.Context, c *vm.HostCall) (any, error) {
 		vals, err := bindHost(def, params, defaults, c)
 		if err != nil {

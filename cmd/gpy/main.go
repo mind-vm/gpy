@@ -48,6 +48,7 @@ Exit codes: 0 ok, 1 script error, 2 check or syntax error, 3 limit exceeded.
 `
 
 func main() {
+	gpy.WorkerMain() // allows pools to use this command as worker
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	code := command(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 	stop()

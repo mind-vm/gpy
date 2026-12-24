@@ -22,97 +22,100 @@ func run(t testing.TB, src string, opt gpy.RunOptions) (*gpy.Result, error) {
 	return p.Run(context.Background(), opt)
 }
 
+const limit = "LIMIT"
+
+var hostileScripts = map[string]struct{ src, want string }{
+	"loop":              {"while True: pass", limit},
+	"loop in try":       {"while True:\n  try:\n    while True: pass\n  except BaseException: pass\n  finally: pass", limit},
+	"native sum":        {"sum(range(10**15))", limit},
+	"native count":      {"import itertools\nlist(itertools.count())", limit},
+	"native in":         {"import itertools\n-1 in itertools.count()", limit},
+	"zip count":         {"import itertools\nfor x in zip(itertools.count(), itertools.repeat(1)): pass", limit},
+	"dict clear loop":   {"d={}\nwhile 1: d[1]=1; d.clear()", limit},
+	"regex":             {"import re\nre.match(r'(a+)+$', 'a'*50+'b')", limit},
+	"regex nested":      {"import re\nre.search(r'(x*)*y', 'x'*100000)", limit},
+	"regex findall":     {"import re\nre.findall(r'a.*b|a', 'a'*200000)", limit},
+	"big list":          {"x=[0]*10**12", limit},
+	"big str":           {"x='a'*10**12", limit},
+	"doubling str":      {"x='a'\nwhile 1: x+=x", limit},
+	"doubling list":     {"x=[1]\nwhile 1: x+=x", limit},
+	"growing list":      {"x=[]\nwhile 1: x.append('abc'+str(len(x)))", limit},
+	"growing dict":      {"x={}\nwhile 1: x[len(x)]=[len(x)]", limit},
+	"growing set":       {"x=set()\nwhile 1: x.add(str(len(x)))", limit},
+	"growing deque":     {"from collections import deque\nx=deque()\nwhile 1: x.append(x)", limit},
+	"linked list":       {"x=None\nwhile 1: x=(x,)", limit},
+	"closures":          {"f=None\nwhile 1:\n  def f(g=f): return g", limit},
+	"classes":           {"l=[]\nwhile 1:\n  class A: x=[1]\n  l.append(A)", limit},
+	"attributes":        {"class A: pass\na=A()\ni=0\nwhile 1:\n  setattr(a,'x'+str(i),i); i+=1", limit},
+	"module attrs":      {"import math\ni=0\nwhile 1:\n  setattr(math,'x'+str(i),i); i+=1", limit},
+	"ids":               {"while 1: id([])", limit},
+	"generators":        {"l=[]\ndef g(): yield\nwhile 1:\n  x=g(); next(x); l.append(x)", limit},
+	"join":              {"x=','.join(['a'*1000]*10**6)", limit},
+	"replace":           {"x=('a'*10**5).replace('a','b'*10**5)", limit},
+	"format width":      {"x=f'{1:>1000000000}'", limit},
+	"percent width":     {"x='%1000000000d' % 1", limit},
+	"ljust":             {"x='a'.ljust(10**10)", limit},
+	"repr bomb":         {"a=['x'*100]\nfor i in range(40): a=[a,a]\nrepr(a)", limit},
+	"json bomb":         {"import json\na=['x'*100]\nfor i in range(40): a=[a,a]\njson.dumps(a)", limit},
+	"compare bomb":      {"a=[1];b=[1]\nfor i in range(60): a=[a,a]; b=[b,b]\na==b", limit},
+	"hash bomb":         {"a=(1,)\nfor i in range(60): a=(a,a)\nhash(a)", limit},
+	"copy bomb":         {"from copy import deepcopy\na=(1,[2])\nfor i in range(60): a=(a,a,[a])\nhash(str(a))", limit},
+	"sort cmp":          {"import functools\nsorted(range(10**6), key=functools.cmp_to_key(lambda a,b: 0))", limit},
+	"permutations":      {"import itertools\nlist(itertools.permutations(range(20)))", limit},
+	"product":           {"import itertools\nfor x in itertools.product(range(100), repeat=50): pass", limit},
+	"bytes":             {"b=b''\nwhile 1: b+=b'x'*100000", limit},
+	"str cat garbage":   {"while 1: x='a'*1000+'b'", limit},
+	"slice pinning":     {"l=[]\nwhile 1:\n  s='a'*100000; l.append(s[:5000])", limit},
+	"split":             {"x=('a,'*3000000).split(',')", limit},
+	"factorial":         {"import math\nmath.factorial(10**7)", "OverflowError"},
+	"pow":               {"x=10**10**10", "OverflowError"},
+	"shift":             {"x=1<<10**12", "OverflowError"},
+	"pow mod":           {"x=pow(3, 1<<900000, (1<<900000)-1)", limit},
+	"int digits":        {"str(1<<900000)", "ValueError"},
+	"parse digits":      {"int('9'*10**6)", "ValueError"},
+	"recursion":         {"def f(): f()\nf()", "RecursionError"},
+	"recursion init":    {"class A:\n  def __init__(s): A()\nA()", "RecursionError"},
+	"recursion repr":    {"class A:\n  def __repr__(s): return repr(s)\nrepr(A())", "RecursionError"},
+	"recursion eq":      {"class A:\n  def __eq__(s,o): return s==o\nA()==A()", "RecursionError"},
+	"recursion getattr": {"class A:\n  def __getattr__(s,n): return getattr(s,n+'x')\nA().y", "RecursionError"},
+	"recursion sort":    {"def f(x): return sorted([1], key=f)\nf(1)", "RecursionError"},
+	"recursion gen":     {"def g():\n  yield from g()\nlist(g())", "RecursionError"},
+	"recursion map":     {"m=iter([1])\nfor i in range(20000): m=map(str,m)\nnext(m)", "RecursionError"},
+	"recursion chain":   {"import itertools\nm=iter([1])\nfor i in range(20000): m=itertools.chain(m)\nnext(m)", "RecursionError"},
+	"recursion zip":     {"m=iter([1])\nfor i in range(20000): m=zip(m)\nnext(m)", "RecursionError"},
+	"recursion enum":    {"m=iter([1])\nfor i in range(20000): m=enumerate(m)\nnext(m)", "RecursionError"},
+	"recursion filter":  {"m=iter([1])\nfor i in range(20000): m=filter(None,m)\nnext(m)", "RecursionError"},
+	"recursion slice":   {"import itertools\nm=iter([1])\nfor i in range(20000): m=itertools.islice(m,1)\nnext(m)", "RecursionError"},
+	"recursion partial": {"import functools\nf=print\nfor i in range(100000): f=functools.partial(f)\nf()", "RecursionError"},
+	"recursion cache":   {"import functools\nf=print\nfor i in range(100000): f=functools.cache(f)\nf.x", "RecursionError"},
+	"recursion bound":   {"f=[].append\nclass A: pass\nfor i in range(100000):\n  a=A(); a.__call__=f; f=a\nf(1)", "TypeError"},
+	"deep nest repr":    {"a=[]\nfor i in range(100000): a=[a]\nrepr(a)", "RecursionError"},
+	"deep nest eq":      {"a=[];b=[]\nfor i in range(100000): a=[a];b=[b]\na==b", "RecursionError"},
+	"deep nest hash":    {"a=()\nfor i in range(100000): a=(a,)\nhash(a)", "RecursionError"},
+	"deep nest json":    {"import json\njson.loads('['*100000)", "RecursionError"},
+	"deep nest copy":    {"from copy import deepcopy\na=[]\nfor i in range(100000): a=[a]\ndeepcopy(a)", "RecursionError"},
+	"deep isinstance":   {"t=(int,)\nfor i in range(100000): t=(t,)\nisinstance('', t)", "RecursionError"},
+	"deep union":        {"t=int\nfor i in range(100000): t=list[t]\nrepr(t)", "RecursionError"},
+	"deep staticmethod": {"def f(): pass\nfor i in range(100000): f=staticmethod(f)\nclass A: g=f\nA.g", ""},
+	"deep regex":        {"import re\nre.compile('('*5000+')'*5000)", "PatternError"},
+	"regex size":        {"import re\nre.compile('((a{1000}){1000}b){1000}')", "PatternError"},
+	"exception cycle":   {"e=ValueError(); e.args=(e,)\nraise e", "ValueError"},
+	"raise from self":   {"e=ValueError(); e.__cause__=e\nraise e", "ValueError"},
+	"open":              {"open('/etc/passwd')", "NotImplementedError"},
+	"import os":         {"import os", "ModuleNotFoundError"},
+	"dunder import":     {"__import__('os')", "NotImplementedError"},
+	"subclasses":        {"object.__subclasses__()", "AttributeError"},
+	"globals escape":    {"(lambda: 0).__globals__", "AttributeError"},
+	"code object":       {"(lambda: 0).__code__", "AttributeError"},
+	"frames":            {"import sys\nsys._getframe()", "AttributeError"},
+	"builtin class":     {"int.x = 1", "TypeError"},
+	"zoneinfo path":     {"from zoneinfo import ZoneInfo\nZoneInfo('../../../../etc/passwd')", "ZoneInfoNotFoundError"},
+}
+
 // Every script must end with the expected error, quickly, and without
 // harming the process.
 func TestHostileScripts(t *testing.T) {
-	const limit = "LIMIT"
-	for name, c := range map[string]struct{ src, want string }{
-		"loop":              {"while True: pass", limit},
-		"loop in try":       {"while True:\n  try:\n    while True: pass\n  except BaseException: pass\n  finally: pass", limit},
-		"native sum":        {"sum(range(10**15))", limit},
-		"native count":      {"import itertools\nlist(itertools.count())", limit},
-		"native in":         {"import itertools\n-1 in itertools.count()", limit},
-		"zip count":         {"import itertools\nfor x in zip(itertools.count(), itertools.repeat(1)): pass", limit},
-		"dict clear loop":   {"d={}\nwhile 1: d[1]=1; d.clear()", limit},
-		"regex":             {"import re\nre.match(r'(a+)+$', 'a'*50+'b')", limit},
-		"regex nested":      {"import re\nre.search(r'(x*)*y', 'x'*100000)", limit},
-		"regex findall":     {"import re\nre.findall(r'a.*b|a', 'a'*200000)", limit},
-		"big list":          {"x=[0]*10**12", limit},
-		"big str":           {"x='a'*10**12", limit},
-		"doubling str":      {"x='a'\nwhile 1: x+=x", limit},
-		"doubling list":     {"x=[1]\nwhile 1: x+=x", limit},
-		"growing list":      {"x=[]\nwhile 1: x.append('abc'+str(len(x)))", limit},
-		"growing dict":      {"x={}\nwhile 1: x[len(x)]=[len(x)]", limit},
-		"growing set":       {"x=set()\nwhile 1: x.add(str(len(x)))", limit},
-		"growing deque":     {"from collections import deque\nx=deque()\nwhile 1: x.append(x)", limit},
-		"linked list":       {"x=None\nwhile 1: x=(x,)", limit},
-		"closures":          {"f=None\nwhile 1:\n  def f(g=f): return g", limit},
-		"classes":           {"l=[]\nwhile 1:\n  class A: x=[1]\n  l.append(A)", limit},
-		"attributes":        {"class A: pass\na=A()\ni=0\nwhile 1:\n  setattr(a,'x'+str(i),i); i+=1", limit},
-		"module attrs":      {"import math\ni=0\nwhile 1:\n  setattr(math,'x'+str(i),i); i+=1", limit},
-		"ids":               {"while 1: id([])", limit},
-		"generators":        {"l=[]\ndef g(): yield\nwhile 1:\n  x=g(); next(x); l.append(x)", limit},
-		"join":              {"x=','.join(['a'*1000]*10**6)", limit},
-		"replace":           {"x=('a'*10**5).replace('a','b'*10**5)", limit},
-		"format width":      {"x=f'{1:>1000000000}'", limit},
-		"percent width":     {"x='%1000000000d' % 1", limit},
-		"ljust":             {"x='a'.ljust(10**10)", limit},
-		"repr bomb":         {"a=['x'*100]\nfor i in range(40): a=[a,a]\nrepr(a)", limit},
-		"json bomb":         {"import json\na=['x'*100]\nfor i in range(40): a=[a,a]\njson.dumps(a)", limit},
-		"compare bomb":      {"a=[1];b=[1]\nfor i in range(60): a=[a,a]; b=[b,b]\na==b", limit},
-		"hash bomb":         {"a=(1,)\nfor i in range(60): a=(a,a)\nhash(a)", limit},
-		"copy bomb":         {"from copy import deepcopy\na=(1,[2])\nfor i in range(60): a=(a,a,[a])\nhash(str(a))", limit},
-		"sort cmp":          {"import functools\nsorted(range(10**6), key=functools.cmp_to_key(lambda a,b: 0))", limit},
-		"permutations":      {"import itertools\nlist(itertools.permutations(range(20)))", limit},
-		"product":           {"import itertools\nfor x in itertools.product(range(100), repeat=50): pass", limit},
-		"bytes":             {"b=b''\nwhile 1: b+=b'x'*100000", limit},
-		"str cat garbage":   {"while 1: x='a'*1000+'b'", limit},
-		"slice pinning":     {"l=[]\nwhile 1:\n  s='a'*100000; l.append(s[:5000])", limit},
-		"split":             {"x=('a,'*3000000).split(',')", limit},
-		"factorial":         {"import math\nmath.factorial(10**7)", "OverflowError"},
-		"pow":               {"x=10**10**10", "OverflowError"},
-		"shift":             {"x=1<<10**12", "OverflowError"},
-		"pow mod":           {"x=pow(3, 1<<900000, (1<<900000)-1)", limit},
-		"int digits":        {"str(1<<900000)", "ValueError"},
-		"parse digits":      {"int('9'*10**6)", "ValueError"},
-		"recursion":         {"def f(): f()\nf()", "RecursionError"},
-		"recursion init":    {"class A:\n  def __init__(s): A()\nA()", "RecursionError"},
-		"recursion repr":    {"class A:\n  def __repr__(s): return repr(s)\nrepr(A())", "RecursionError"},
-		"recursion eq":      {"class A:\n  def __eq__(s,o): return s==o\nA()==A()", "RecursionError"},
-		"recursion getattr": {"class A:\n  def __getattr__(s,n): return getattr(s,n+'x')\nA().y", "RecursionError"},
-		"recursion sort":    {"def f(x): return sorted([1], key=f)\nf(1)", "RecursionError"},
-		"recursion gen":     {"def g():\n  yield from g()\nlist(g())", "RecursionError"},
-		"recursion map":     {"m=iter([1])\nfor i in range(20000): m=map(str,m)\nnext(m)", "RecursionError"},
-		"recursion chain":   {"import itertools\nm=iter([1])\nfor i in range(20000): m=itertools.chain(m)\nnext(m)", "RecursionError"},
-		"recursion zip":     {"m=iter([1])\nfor i in range(20000): m=zip(m)\nnext(m)", "RecursionError"},
-		"recursion enum":    {"m=iter([1])\nfor i in range(20000): m=enumerate(m)\nnext(m)", "RecursionError"},
-		"recursion filter":  {"m=iter([1])\nfor i in range(20000): m=filter(None,m)\nnext(m)", "RecursionError"},
-		"recursion slice":   {"import itertools\nm=iter([1])\nfor i in range(20000): m=itertools.islice(m,1)\nnext(m)", "RecursionError"},
-		"recursion partial": {"import functools\nf=print\nfor i in range(100000): f=functools.partial(f)\nf()", "RecursionError"},
-		"recursion cache":   {"import functools\nf=print\nfor i in range(100000): f=functools.cache(f)\nf.x", "RecursionError"},
-		"recursion bound":   {"f=[].append\nclass A: pass\nfor i in range(100000):\n  a=A(); a.__call__=f; f=a\nf(1)", "TypeError"},
-		"deep nest repr":    {"a=[]\nfor i in range(100000): a=[a]\nrepr(a)", "RecursionError"},
-		"deep nest eq":      {"a=[];b=[]\nfor i in range(100000): a=[a];b=[b]\na==b", "RecursionError"},
-		"deep nest hash":    {"a=()\nfor i in range(100000): a=(a,)\nhash(a)", "RecursionError"},
-		"deep nest json":    {"import json\njson.loads('['*100000)", "RecursionError"},
-		"deep nest copy":    {"from copy import deepcopy\na=[]\nfor i in range(100000): a=[a]\ndeepcopy(a)", "RecursionError"},
-		"deep isinstance":   {"t=(int,)\nfor i in range(100000): t=(t,)\nisinstance('', t)", "RecursionError"},
-		"deep union":        {"t=int\nfor i in range(100000): t=list[t]\nrepr(t)", "RecursionError"},
-		"deep staticmethod": {"def f(): pass\nfor i in range(100000): f=staticmethod(f)\nclass A: g=f\nA.g", ""},
-		"deep regex":        {"import re\nre.compile('('*5000+')'*5000)", "PatternError"},
-		"regex size":        {"import re\nre.compile('((a{1000}){1000}b){1000}')", "PatternError"},
-		"exception cycle":   {"e=ValueError(); e.args=(e,)\nraise e", "ValueError"},
-		"raise from self":   {"e=ValueError(); e.__cause__=e\nraise e", "ValueError"},
-		"open":              {"open('/etc/passwd')", "NotImplementedError"},
-		"import os":         {"import os", "ModuleNotFoundError"},
-		"dunder import":     {"__import__('os')", "NotImplementedError"},
-		"subclasses":        {"object.__subclasses__()", "AttributeError"},
-		"globals escape":    {"(lambda: 0).__globals__", "AttributeError"},
-		"code object":       {"(lambda: 0).__code__", "AttributeError"},
-		"frames":            {"import sys\nsys._getframe()", "AttributeError"},
-		"builtin class":     {"int.x = 1", "TypeError"},
-		"zoneinfo path":     {"from zoneinfo import ZoneInfo\nZoneInfo('../../../../etc/passwd')", "ZoneInfoNotFoundError"},
-	} {
+	for name, c := range hostileScripts {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			start := time.Now()
@@ -120,25 +123,30 @@ func TestHostileScripts(t *testing.T) {
 			if d := time.Since(start); d > 5*time.Second {
 				t.Errorf("took %v", d)
 			}
-			var ie *gpy.InternalError
-			if errors.As(err, &ie) {
-				t.Fatalf("internal error: %v\n%s", ie, ie.Stack)
-			}
-			var le *gpy.LimitError
-			var se *gpy.ScriptError
-			switch {
-			case c.want == limit:
-				if !errors.As(err, &le) {
-					t.Errorf("got %v, want a limit error", err)
-				}
-			case c.want == "":
-				if err != nil {
-					t.Errorf("unexpected error %v", err)
-				}
-			case !errors.As(err, &se) || se.Type != c.want:
-				t.Errorf("got %.200v, want %s", err, c.want)
-			}
+			verdict(t, err, c.want)
 		})
+	}
+}
+
+func verdict(t *testing.T, err error, want string) {
+	t.Helper()
+	var ie *gpy.InternalError
+	if errors.As(err, &ie) {
+		t.Fatalf("internal error: %v\n%s", ie, ie.Stack)
+	}
+	var le *gpy.LimitError
+	var se *gpy.ScriptError
+	switch {
+	case want == limit:
+		if !errors.As(err, &le) {
+			t.Errorf("got %v, want a limit error", err)
+		}
+	case want == "":
+		if err != nil {
+			t.Errorf("unexpected error %v", err)
+		}
+	case !errors.As(err, &se) || se.Type != want:
+		t.Errorf("got %.200v, want %s", err, want)
 	}
 }
 
@@ -266,7 +274,7 @@ measure()
 			}
 			ratio := float64(real) / float64(est)
 			t.Logf("%-11s real %5.1f MB  estimate %5.1f MB  ratio %.2f", name, float64(real)/(1<<20), float64(est)/(1<<20), ratio)
-			if ratio > 1.2 && real > 4<<20 {
+			if ratio > 1.2 && real > 4<<20 && !raceEnabled { // it makes small objects larger
 				t.Errorf("estimate too low: real/estimate = %.2f", ratio)
 			}
 		})

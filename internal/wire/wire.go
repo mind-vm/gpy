@@ -381,9 +381,9 @@ func WriteFrame(w io.Writer, kind byte, fields ...any) error {
 	return err
 }
 
-// ReadFrame reads a frame of at most limit bytes and returns its undecoded
-// fields.
-func ReadFrame(r *bufio.Reader, limit int) (kind byte, body []byte, err error) {
+// ReadFrame reads a frame of at most limit() bytes and returns its undecoded
+// fields. The limit is asked for when the frame arrives.
+func ReadFrame(r *bufio.Reader, limit func() int64) (kind byte, body []byte, err error) {
 	var h [5]byte
 	if _, err := io.ReadFull(r, h[:]); err != nil {
 		return 0, nil, err
@@ -392,7 +392,7 @@ func ReadFrame(r *bufio.Reader, limit int) (kind byte, body []byte, err error) {
 	if n < 1 {
 		return 0, nil, ErrData
 	}
-	if n > limit {
+	if int64(n) > limit() {
 		return 0, nil, ErrSize
 	}
 	n--

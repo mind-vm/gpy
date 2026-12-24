@@ -55,9 +55,10 @@ type Usage struct {
 	Steps       int64
 	ExecTime    time.Duration
 	HostTime    time.Duration
-	PeakMemory  int64 // highest estimate of live bytes seen
-	LiveMemory  int64 // estimate at the last trace
-	Allocated   int64 // total bytes allocated by the script
+	CPUTime     time.Duration // only measured in worker processes
+	PeakMemory  int64         // highest estimate of live bytes seen
+	LiveMemory  int64         // estimate at the last trace
+	Allocated   int64         // total bytes allocated by the script
 	Traces      int
 	HostCalls   int
 	OutputBytes int

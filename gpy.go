@@ -8,10 +8,12 @@ package gpy
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mind-vm/gpy/internal/compile"
@@ -118,16 +120,34 @@ type CompileOptions struct {
 type Program struct {
 	src    *compile.Program
 	linked *vm.Program
+
+	once sync.Once // for encoded
+	data []byte
+	hash string
+}
+
+// encoded returns the serialized program and its hash.
+func (p *Program) encoded() ([]byte, string) {
+	p.once.Do(func() {
+		p.data = p.src.Marshal()
+		h := sha256.Sum256(p.data)
+		p.hash = string(h[:])
+	})
+	return p.data, p.hash
 }
 
 // Compile compiles a script and the local modules it imports.
 func Compile(name, src string, opt CompileOptions) (*Program, error) {
+	return compileWith(name, src, opt, nil)
+}
+
+func compileWith(name, src string, opt CompileOptions, globals []string) (*Program, error) {
 	m, err := syntax.Parse(name, src)
 	if err != nil {
 		return nil, err
 	}
 	l := &loader{fsys: opt.Modules, host: opt.Host, seen: map[string]bool{}}
-	code, err := compile.Compile(m, "__main__", false, true)
+	code, err := compile.CompileWith(m, "__main__", false, true, globals)
 	if err != nil {
 		return nil, err
 	}
@@ -263,11 +283,8 @@ type Result struct {
 // Run executes the program in a new sandbox. The error is a *ScriptError,
 // *LimitError or *InternalError.
 func (p *Program) Run(ctx context.Context, opt RunOptions) (*Result, error) {
-	if t := pick(opt.Limits.Timeout, DefaultLimits.Timeout); t > 0 {
-		c, cancel := context.WithTimeout(ctx, t)
-		defer cancel()
-		ctx = c
-	}
+	ctx, cancel := opt.Limits.timeout(ctx)
+	defer cancel()
 	res := &Result{}
 	var out strings.Builder
 	o := vm.Options{Limits: opt.Limits.internal(), Stdout: opt.Stdout, Now: opt.Now, Seed: opt.Seed, Sleep: opt.Sleep}
@@ -302,13 +319,26 @@ func (p *Program) Run(ctx context.Context, opt RunOptions) (*Result, error) {
 	res.Output = out.String()
 	res.Truncated = m.Truncated()
 	res.Usage = m.Usage()
+	return res, scriptError(m, err)
+}
+
+// scriptError turns an uncaught Python exception into a *ScriptError.
+func scriptError(m *vm.VM, err error) error {
 	var pe *vm.PyError
-	if errors.As(err, &pe) {
-		t, msg, tb := m.Describe(pe)
-		if t == "SystemExit" && (msg == "" || msg == "0" || msg == "None") {
-			return res, nil
-		}
-		err = &ScriptError{Type: t, Message: msg, Traceback: tb}
+	if !errors.As(err, &pe) {
+		return err
 	}
-	return res, err
+	t, msg, tb := m.Describe(pe)
+	if t == "SystemExit" && (msg == "" || msg == "0" || msg == "None") {
+		return nil
+	}
+	return &ScriptError{Type: t, Message: msg, Traceback: tb}
+}
+
+// timeout applies the total time limit to a context.
+func (l Limits) timeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if t := pick(l.Timeout, DefaultLimits.Timeout); t > 0 {
+		return context.WithTimeout(ctx, t)
+	}
+	return context.WithCancel(ctx)
 }
