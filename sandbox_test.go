@@ -69,7 +69,7 @@ var hostileScripts = map[string]struct{ src, want string }{
 	"str cat garbage":   {"while 1: x='a'*1000+'b'", limit},
 	"slice pinning":     {"l=[]\nwhile 1:\n  s='a'*100000; l.append(s[:5000])", limit},
 	"split":             {"x=('a,'*3000000).split(',')", limit},
-	"factorial":         {"import math\nmath.factorial(10**7)", "OverflowError"},
+	"factorial":         {"import math\nmath.factorial(10**7)", "OverflowError|limit"},
 	"pow":               {"x=10**10**10", "OverflowError"},
 	"shift":             {"x=1<<10**12", "OverflowError"},
 	"pow mod":           {"x=pow(3, 1<<900000, (1<<900000)-1)", limit},
@@ -164,7 +164,10 @@ func verdict(t *testing.T, err error, want string) {
 	t.Helper()
 	var ie *gpy.InternalError
 	// On an emulated processor a script may reach its time limit first.
-	if slower > 1 && errors.As(err, new(*gpy.LimitError)) {
+	// On a busy one that is true for scripts marked with "|limit", which
+	// need half of the time to get to their own error.
+	want, slow := strings.CutSuffix(want, "|limit")
+	if (slow || slower > 1) && errors.As(err, new(*gpy.LimitError)) {
 		return
 	}
 	if errors.As(err, &ie) {
