@@ -109,6 +109,12 @@ for _, src := range scripts {
 | Funktionen und Klassen | nein | ja |
 | Übersteht Limits und Neustarts | ja | nein |
 
+Für Notebooks, in denen Zellen voneinander abhängen:
+
+- `gpy.Names` sagt, welche globalen Namen ein Skript setzt und benutzt, ohne es auszuführen.
+- `gpy.MergeVars` stellt aus den Variablen mehrerer Skripte die zusammen, die das nächste braucht.
+- Skripte, die nur Funktionen, Klassen und Importe enthalten (`Definitions`), stellt man den abhängigen voran.
+
 ### Worker-Prozess oder im Prozess?
 
 Beides nutzt dieselbe API, dieselben Limits und dieselbe Warteschlange. Umgeschaltet wird nur mit `PoolConfig.Isolation`.

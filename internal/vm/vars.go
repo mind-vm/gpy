@@ -1,10 +1,12 @@
 package vm
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"math"
 	"math/big"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -57,22 +59,13 @@ func putStr(b []byte, s string) []byte {
 // recorded with the reason, together with the names lost earlier.
 func (vm *VM) SaveVars() (b []byte, err error) {
 	defer vm.guard(&err)
-	limit := int64(1 << 29)
-	for _, l := range []int64{vm.lim.Exchange, vm.lim.Memory} {
-		if l > 0 {
-			limit = min(limit, l)
-		}
-	}
-	w := &varWriter{vm: vm, max: int(limit), ids: map[any]int{}, open: map[int]bool{}}
 	gone := map[string]string{}
 	for n, r := range vm.lost {
 		gone[n] = r
 	}
-	all := vm.GlobalNames()
-	sort.Strings(all)
-	var names, types []string
+	vars := map[string]Value{}
 	m := vm.modules["__main__"]
-	for _, n := range all {
+	for _, n := range vm.GlobalNames() {
 		if strings.HasPrefix(n, "__") && strings.HasSuffix(n, "__") {
 			continue
 		}
@@ -80,6 +73,69 @@ func (vm *VM) SaveVars() (b []byte, err error) {
 		if _, ok := v.ref.(*Native); ok && v == vm.opt.Globals[n] {
 			continue // a function of the application, always there
 		}
+		vars[n] = v
+	}
+	return vm.saveVars(vars, gone), nil
+}
+
+// VarsPart selects variables from saved ones, see MergeVars.
+type VarsPart struct {
+	Vars  []byte
+	Names []string // nil selects all
+}
+
+// MergeVars combines variables of several scripts. A name in a later part
+// replaces the one before.
+func MergeVars(parts []VarsPart, exchange, memory int64) (b []byte, err error) {
+	vm := New(Options{Limits: Limits{Exchange: exchange, Memory: memory}})
+	defer vm.Close()
+	defer vm.guard(&err)
+	vm.prog = &Program{mods: map[string]*progModule{}}
+	vm.begin(context.Background())
+	vars, gone := map[string]Value{}, map[string]string{}
+	all := vm.list(nil)
+	defer vm.pin(all)()
+	for _, p := range parts {
+		have, lost, err := vm.loadVars(p.Vars)
+		if err != nil {
+			return nil, err
+		}
+		for n, v := range have {
+			if p.Names == nil || slices.Contains(p.Names, n) {
+				vars[n] = v
+				delete(gone, n)
+				if err := vm.push(all.ref.(*List), v); err != nil {
+					return nil, err
+				}
+			}
+		}
+		for n, r := range lost {
+			if p.Names == nil || slices.Contains(p.Names, n) {
+				gone[n] = r
+				delete(vars, n)
+			}
+		}
+	}
+	return vm.saveVars(vars, gone), nil
+}
+
+// saveVars encodes vars. It adds those that cannot be saved to gone.
+func (vm *VM) saveVars(vars map[string]Value, gone map[string]string) []byte {
+	limit := int64(1 << 29)
+	for _, l := range []int64{vm.lim.Exchange, vm.lim.Memory} {
+		if l > 0 {
+			limit = min(limit, l)
+		}
+	}
+	w := &varWriter{vm: vm, max: int(limit), ids: map[any]int{}, open: map[int]bool{}}
+	all := make([]string, 0, len(vars))
+	for n := range vars {
+		all = append(all, n)
+	}
+	sort.Strings(all)
+	var names, types []string
+	for _, n := range all {
+		v := vars[n]
 		delete(gone, n)
 		size, count := len(w.b), len(w.order)
 		w.depth = 0
@@ -108,7 +164,7 @@ func (vm *VM) SaveVars() (b []byte, err error) {
 	for _, n := range missing {
 		head = putStr(putStr(head, n), gone[n])
 	}
-	return append(head, w.b...), nil
+	return append(head, w.b...)
 }
 
 // seen writes a reference if k was written before, otherwise it numbers k.
