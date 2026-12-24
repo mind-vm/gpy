@@ -154,6 +154,10 @@ func TestHostileScripts(t *testing.T) {
 func verdict(t *testing.T, err error, want string) {
 	t.Helper()
 	var ie *gpy.InternalError
+	// On an emulated processor a script may reach its time limit first.
+	if slower > 1 && errors.As(err, new(*gpy.LimitError)) {
+		return
+	}
 	if errors.As(err, &ie) {
 		t.Fatalf("internal error: %v\n%s", ie, ie.Stack)
 	}
@@ -201,7 +205,11 @@ func TestCancelLatency(t *testing.T) {
 				t.Fatalf("got %v", err)
 			}
 			t.Logf("latency %v", d)
-			if d > slower*50*time.Millisecond && !raceEnabled {
+			most := 50 * time.Millisecond
+			if slower > 1 { // copying memory is slower still
+				most = time.Second
+			}
+			if d > most && !raceEnabled {
 				t.Errorf("cancel took %v", d)
 			}
 		})

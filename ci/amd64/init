@@ -9,6 +9,6 @@ $b ip link set lo up 2>/dev/null
 echo "root:x:0:0:root:/:/bin/sh" > /etc/passwd
 echo "machine: $($b uname -srm)"
 cd /tests
-GPY_SLOWER=10 ./gpy.test $($b cat /args)
+GPY_SLOWER=4 ./gpy.test $($b cat /args)
 echo "exit code of the tests: $?"
 $b poweroff -f
