@@ -1,10 +1,12 @@
 package vm
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"math"
 	"math/big"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -57,22 +59,13 @@ func putStr(b []byte, s string) []byte {
 // recorded with the reason, together with the names lost earlier.
 func (vm *VM) SaveVars() (b []byte, err error) {
 	defer vm.guard(&err)
-	limit := int64(1 << 29)
-	for _, l := range []int64{vm.lim.Exchange, vm.lim.Memory} {
-		if l > 0 {
-			limit = min(limit, l)
-		}
-	}
-	w := &varWriter{vm: vm, max: int(limit), ids: map[any]int{}, open: map[int]bool{}}
 	gone := map[string]string{}
 	for n, r := range vm.lost {
 		gone[n] = r
 	}
-	all := vm.GlobalNames()
-	sort.Strings(all)
-	var names, types []string
+	vars := map[string]Value{}
 	m := vm.modules["__main__"]
-	for _, n := range all {
+	for _, n := range vm.GlobalNames() {
 		if strings.HasPrefix(n, "__") && strings.HasSuffix(n, "__") {
 			continue
 		}
@@ -80,6 +73,69 @@ func (vm *VM) SaveVars() (b []byte, err error) {
 		if _, ok := v.ref.(*Native); ok && v == vm.opt.Globals[n] {
 			continue // a function of the application, always there
 		}
+		vars[n] = v
+	}
+	return vm.saveVars(vars, gone), nil
+}
+
+// VarsPart selects variables from saved ones, see MergeVars.
+type VarsPart struct {
+	Vars  []byte
+	Names []string // nil selects all
+}
+
+// MergeVars combines variables of several scripts. A name in a later part
+// replaces the one before.
+func MergeVars(parts []VarsPart, exchange, memory int64) (b []byte, err error) {
+	vm := New(Options{Limits: Limits{Exchange: exchange, Memory: memory}})
+	defer vm.Close()
+	defer vm.guard(&err)
+	vm.prog = &Program{mods: map[string]*progModule{}}
+	vm.begin(context.Background())
+	vars, gone := map[string]Value{}, map[string]string{}
+	all := vm.list(nil)
+	defer vm.pin(all)()
+	for _, p := range parts {
+		have, lost, err := vm.loadVars(p.Vars)
+		if err != nil {
+			return nil, err
+		}
+		for n, v := range have {
+			if p.Names == nil || slices.Contains(p.Names, n) {
+				vars[n] = v
+				delete(gone, n)
+				if err := vm.push(all.ref.(*List), v); err != nil {
+					return nil, err
+				}
+			}
+		}
+		for n, r := range lost {
+			if p.Names == nil || slices.Contains(p.Names, n) {
+				gone[n] = r
+				delete(vars, n)
+			}
+		}
+	}
+	return vm.saveVars(vars, gone), nil
+}
+
+// saveVars encodes vars. It adds those that cannot be saved to gone.
+func (vm *VM) saveVars(vars map[string]Value, gone map[string]string) []byte {
+	limit := int64(1 << 29)
+	for _, l := range []int64{vm.lim.Exchange, vm.lim.Memory} {
+		if l > 0 {
+			limit = min(limit, l)
+		}
+	}
+	w := &varWriter{vm: vm, max: int(limit), ids: map[any]int{}, open: map[int]bool{}}
+	all := make([]string, 0, len(vars))
+	for n := range vars {
+		all = append(all, n)
+	}
+	sort.Strings(all)
+	var names, types []string
+	for _, n := range all {
+		v := vars[n]
 		delete(gone, n)
 		size, count := len(w.b), len(w.order)
 		w.depth = 0
@@ -108,7 +164,7 @@ func (vm *VM) SaveVars() (b []byte, err error) {
 	for _, n := range missing {
 		head = putStr(putStr(head, n), gone[n])
 	}
-	return append(head, w.b...), nil
+	return append(head, w.b...)
 }
 
 // seen writes a reference if k was written before, otherwise it numbers k.
@@ -236,6 +292,16 @@ func (w *varWriter) value(v Value) error {
 		return nil
 	case *Class, *Native, *Func:
 		return w.imported(v)
+	case *Instance:
+		// Of a class from a builtin module, such as Fraction or BytesIO.
+		if o.exc != nil || o.data.ref != nil || o.cls.enum != nil || o.cls.module == "__main__" || !HasModule(o.cls.module) {
+			break
+		}
+		id, done, err := w.seen(o)
+		if done || err != nil {
+			return err
+		}
+		return w.container(o, id)
 	case *Bytes, *List, *Tuple, *Set, *Dict, *Deque:
 		id, done, err := w.seen(o)
 		if done || err != nil {
@@ -248,11 +314,30 @@ func (w *varWriter) value(v Value) error {
 
 func (w *varWriter) container(o Object, id int) error {
 	switch o := o.(type) {
+	case *Instance:
+		w.b = append(w.b, 'p')
+		if err := w.imported(obj(o.cls)); err != nil {
+			return errKeep(o.cls.name)
+		}
+		w.b = binary.AppendUvarint(w.b, uint64(len(o.shape.names)))
+		for i, n := range o.shape.names {
+			w.b = putStr(w.b, n)
+			if o.slots[i].ref == nil {
+				return errKeep(o.cls.name)
+			}
+			if err := w.value(o.slots[i]); err != nil {
+				return err
+			}
+		}
 	case *Bytes:
 		if len(o.b) > w.max-len(w.b) {
 			return errKeep("too large")
 		}
-		w.b = putStr(append(w.b, 'y'), string(o.b))
+		tag := byte('y')
+		if o.mut {
+			tag = 'Y'
+		}
+		w.b = putStr(append(w.b, tag), string(o.b))
 	case *List:
 		return w.items('l', o.items)
 	case *Tuple:
@@ -788,12 +873,44 @@ func (r *varReader) value() (Value, error) {
 		}
 		v, _ := m.get(n)
 		return v, nil
-	case 'y':
+	case 'p':
+		id := len(r.objs)
+		start(Value{})
+		c, err := item()
+		if err != nil {
+			return None, err
+		}
+		cls, ok := c.ref.(*Class)
+		if !ok || !cls.user || cls.module == "__main__" || cls.exc || cls.enum != nil {
+			return None, ErrVars
+		}
+		v := vm.newInstance(cls)
+		defer vm.pin(v)()
+		r.objs[id] = v
+		n, err := r.count()
+		if err != nil || n > 100 {
+			return None, ErrVars
+		}
+		for range n {
+			name, err := r.text()
+			if err != nil {
+				return None, err
+			}
+			x, err := item()
+			if err != nil {
+				return None, err
+			}
+			vm.setSlot(v.ref.(*Instance), name, x)
+		}
+		return v, nil
+	case 'y', 'Y':
 		s, err := r.str()
 		if err != nil {
 			return None, err
 		}
-		return start(vm.bytes([]byte(s))), nil
+		v := vm.bytes([]byte(s))
+		v.ref.(*Bytes).mut = tag == 'Y'
+		return start(v), nil
 	case 'l', 'u':
 		n, err := r.count()
 		if err != nil {

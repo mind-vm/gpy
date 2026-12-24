@@ -380,7 +380,11 @@ func init() {
 			}
 			return vm.encode(o.s, p[1], p[2])
 		case *Bytes:
-			return p[0], nil
+			if !o.mut {
+				return p[0], nil
+			}
+			b, err := vm.byteSeq(p[0])
+			return vm.bytes(b), err
 		case *intTag:
 			n := int64(p[0].n)
 			if n < 0 {
@@ -1234,6 +1238,10 @@ func init() {
 			case *floatTag:
 				if f := v.f(); f == math.Trunc(f) && math.Abs(f) < 1<<62 {
 					return Int(int64(f)), nil
+				} else if !math.IsInf(f, 0) && f != math.Trunc(f) {
+					// A class that is equal to a float returns this from its
+					// __hash__, and hashInt then gives what hashFloat does.
+					return Int(int64(math.Float64bits(f) * unhashInt)), nil
 				}
 			case *Instance:
 				if f, ok := vm.lookup(o.cls, "__hash__"); ok && !f.isNone() && f.ref != Object(objectHash) {

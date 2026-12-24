@@ -125,6 +125,15 @@ var hostileScripts = map[string]struct{ src, want string }{
 	"csv field":         {"import csv\nlist(csv.reader(['\"'] + ['a'*1000]*1000))", "Error"},
 	"csv rows":          {"import csv, itertools\nlist(csv.reader(itertools.repeat('a,b')))", limit},
 	"csv recursion":     {"import csv\nr=csv.reader([])\nfor i in range(20000): r=csv.reader(r)\nnext(r)", "RecursionError"},
+	"bytearray grow":    {"b=bytearray(b'x')\nwhile 1: b += b", limit},
+	"bytearray append":  {"b=bytearray()\nwhile 1: b.append(1)", limit},
+	"bytearray size":    {"bytearray(10**12)", limit},
+	"bytearray extend":  {"import itertools\nbytearray().extend(itertools.repeat(1))", limit},
+	"bytearray insert":  {"b=bytearray(10**6)\nwhile 1: b.insert(0, 1)", limit},
+	"bytesio":           {"import io\nf=io.BytesIO()\nwhile 1: f.write(b'a'*1000)", limit},
+	"bytesio seek":      {"import io\nf=io.BytesIO()\nf.seek(10**12)\nf.write(b'a')", limit},
+	"fraction exponent": {"from fractions import Fraction\nFraction('1e999999999')", "ValueError"},
+	"fraction growth":   {"from fractions import Fraction\nx=Fraction(3,2)\nwhile 1: x=x*x", "OverflowError"},
 	"zoneinfo path":     {"from zoneinfo import ZoneInfo\nZoneInfo('../../../../etc/passwd')", "ZoneInfoNotFoundError"},
 }
 

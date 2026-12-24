@@ -100,7 +100,8 @@ func (s *Str) ascii() bool { return s.length() == len(s.s) }
 
 type Bytes struct {
 	hdr
-	b []byte
+	b   []byte
+	mut bool // a bytearray
 }
 type BigInt struct {
 	hdr
@@ -362,7 +363,6 @@ func (*noneTag) class() *Class      { return clsNone }
 func (*ellTag) class() *Class       { return clsEllipsis }
 func (*notImplTag) class() *Class   { return clsNotImpl }
 func (*Str) class() *Class          { return clsStr }
-func (*Bytes) class() *Class        { return clsBytes }
 func (*BigInt) class() *Class       { return clsInt }
 func (*List) class() *Class         { return clsList }
 func (*Range) class() *Class        { return clsRange }
@@ -568,7 +568,7 @@ func constant(k any) Value {
 		}
 		return obj(staticStr(k))
 	case []byte:
-		return obj(&Bytes{hdr{static}, k})
+		return obj(&Bytes{hdr: hdr{static}, b: k})
 	case compile.Tuple:
 		t := &Tuple{hdr: hdr{static}, items: make([]Value, len(k)), strs: make([]string, 0, len(k))}
 		for i, x := range k {

@@ -617,7 +617,7 @@ func (r *jsonReader) object() (Value, error) {
 }
 
 func init() {
-	shared("json", map[string]NativeFn{
+	fns := map[string]NativeFn{
 		"dumps": func(vm *VM, a []Value, kw KW) (Value, error) {
 			var p [12]Value
 			names := []string{"obj", "skipkeys", "ensure_ascii", "check_circular", "allow_nan", "cls", "indent", "separators", "default", "sort_keys"}
@@ -715,5 +715,37 @@ func init() {
 			}
 			return v, nil
 		},
-	}, map[string]Value{"JSONDecodeError": obj(excJSONDecode)})
+	}
+	// With the file-like objects of the io module.
+	loads, dumps := fns["loads"], fns["dumps"]
+	fns["load"] = func(vm *VM, a []Value, kw KW) (Value, error) {
+		if len(a) != 1 {
+			return None, vm.raise(excTypeError, "load() takes 1 positional argument but %d were given", len(a))
+		}
+		f, err := vm.getAttr(a[0], "read")
+		if err != nil {
+			return None, err
+		}
+		s, err := vm.callArgs(f)
+		if err != nil {
+			return None, err
+		}
+		return loads(vm, []Value{s}, kw)
+	}
+	fns["dump"] = func(vm *VM, a []Value, kw KW) (Value, error) {
+		if len(a) != 2 {
+			return None, vm.raise(excTypeError, "dump() takes 2 positional arguments but %d were given", len(a))
+		}
+		s, err := dumps(vm, a[:1], kw)
+		if err != nil {
+			return None, err
+		}
+		f, err := vm.getAttr(a[1], "write")
+		if err != nil {
+			return None, err
+		}
+		_, err = vm.callArgs(f, s)
+		return None, err
+	}
+	shared("json", fns, map[string]Value{"JSONDecodeError": obj(excJSONDecode)})
 }

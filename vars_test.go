@@ -49,6 +49,13 @@ delta = timedelta(days=-1, microseconds=7)
 money = [Decimal("1.10"), Decimal("-0"), Decimal("1E+500"), Decimal("NaN"), Decimal("sNaN"), Decimal("-Infinity")]
 shared = [1]
 alias = shared
+from fractions import Fraction
+from io import BytesIO
+part = [Fraction(1, 3), Fraction(2)]
+raw = bytearray(b"ab")
+raw2 = raw
+buf = BytesIO(b"one\ntwo")
+buf.readline()
 rows = [shared, shared]
 loop = []
 loop.append(loop)
@@ -76,6 +83,9 @@ shared.append(2)
 assert alias is shared and rows[0] is shared and rows[1] == [1, 2]
 assert loop[0] is loop and self["me"][1] is self
 assert m.sqrt(16) == sqrt(16) == 4 and median([1, 2, 9]) == 2 and statistics.mean([1, 3]) == 2 and json.dumps([1]) == "[1]"
+assert part[0] + part[1] == Fraction(7, 3) and buf.read() == b"two"
+raw.append(99)
+assert raw2 == b"abc" and type(raw2) is bytearray
 assert Counter("aa")["a"] == 2 and kind("5") == 5 and _private == 1
 assert aware.astimezone(timezone.utc).hour == 10 and utc.tzinfo is timezone.utc
 assert (deque([1], 2).maxlen, free.maxlen) == (2, None)
@@ -211,7 +221,7 @@ func TestKeepOffAndBadData(t *testing.T) {
 }
 
 func FuzzVars(f *testing.F) {
-	p, err := Compile("s.py", "import math\nfrom collections import Counter, defaultdict, deque\nfrom datetime import *\nfrom decimal import Decimal\na = [1, 'xyz', (2, 'xyz'), {3}, frozenset({4}), 2.5, 2**90, b'ab']\nb = {1: a, 'k': a}\nc = Counter('aab')\nd = defaultdict(int, x=1)\ne = deque([1], 2)\ng = [date(2026,1,1), datetime.now(timezone.utc), timedelta(1), time(1), Decimal('1.5'), range(3)]", CompileOptions{})
+	p, err := Compile("s.py", "import math\nfrom collections import Counter, defaultdict, deque\nfrom datetime import *\nfrom decimal import Decimal\na = [1, 'xyz', (2, 'xyz'), {3}, frozenset({4}), 2.5, 2**90, b'ab']\nb = {1: a, 'k': a}\nc = Counter('aab')\nd = defaultdict(int, x=1)\ne = deque([1], 2)\ng = [date(2026,1,1), datetime.now(timezone.utc), timedelta(1), time(1), Decimal('1.5'), range(3)]\nfrom fractions import Fraction\nh = [Fraction(1, 2), bytearray(b'x')]", CompileOptions{})
 	if err != nil {
 		f.Fatal(err)
 	}

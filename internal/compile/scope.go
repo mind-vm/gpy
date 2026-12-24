@@ -1,6 +1,7 @@
 package compile
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/mind-vm/gpy/internal/syntax"
@@ -50,6 +51,7 @@ type analyzer struct {
 	scopes map[any]*scope
 	uses   []use
 	cur    *scope
+	bound  map[string]bool // global names, only collected for Names
 }
 
 func (a *analyzer) fail(p syntax.Pos, msg string) {
@@ -121,6 +123,9 @@ func (a *analyzer) bind(name string, p syntax.Pos) {
 		s = s.parent
 	}
 	name = mangle(s.class, name)
+	if a.bound != nil && (s.kind == scModule || s.global[name]) {
+		a.bound[name] = true
+	}
 	if s.kind == scClass {
 		if s.bound == nil {
 			s.bound = map[string]bool{}
@@ -276,6 +281,9 @@ func (a *analyzer) stmt(s syntax.Stmt) {
 			if n.Name == "*" {
 				if a.cur.kind != scModule {
 					a.fail(n.Pos, "import * only allowed at module level")
+				}
+				if a.bound != nil {
+					a.bound["*"+s.Module] = true
 				}
 				continue
 			}
@@ -543,4 +551,40 @@ func (a *analyzer) expr(x syntax.Expr) {
 func isSuper(c *syntax.Call) bool {
 	n, ok := c.Fn.(*syntax.Name)
 	return ok && n.ID == "super" && len(c.Args) == 0 && len(c.Kw) == 0
+}
+
+// Names lists the global names a module binds and those it uses without
+// binding them, including uses in functions. Star imports are listed as "*"
+// followed by the name of the module.
+func Names(m *syntax.Module) (sets, uses []string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			e, ok := r.(*syntax.Error)
+			if !ok {
+				panic(r)
+			}
+			err = e
+		}
+	}()
+	a := &analyzer{file: m.File, scopes: map[any]*scope{}, bound: map[string]bool{}}
+	root := newScope(scModule, nil)
+	a.in(root, m, func() { a.stmts(m.Body) })
+	a.resolve()
+	used := map[string]bool{}
+	for _, u := range a.uses {
+		inClass := u.s.kind == scClass && u.s.bound[u.name]
+		if u.s.find(u.name) == nil && !inClass && !a.bound[u.name] {
+			used[u.name] = true
+		}
+	}
+	return sorted(a.bound), sorted(used), nil
+}
+
+func sorted(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for n := range m {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
 }

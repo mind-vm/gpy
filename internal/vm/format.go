@@ -242,6 +242,9 @@ func (vm *VM) repr(v Value) (string, error) {
 		vm.work(len(o.s) / 64)
 		return quoteStr(o.s), nil
 	case *Bytes:
+		if o.mut {
+			return "bytearray(" + quoteBytes(o.b) + ")", nil
+		}
 		return quoteBytes(o.b), nil
 	case *List:
 		return vm.reprSeq(o, o.items, "[", "]")

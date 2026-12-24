@@ -295,6 +295,8 @@ func hashString(s string) uint64 {
 	return h
 }
 
+const unhashInt = 0xf1de83e19937733d // undoes the factor in hashInt
+
 func hashInt(i int64) uint64 { return mix(uint64(i) * 0x9E3779B97F4A7C15) }
 
 func hashFloat(f float64) uint64 {
@@ -337,6 +339,9 @@ func (vm *VM) hash(v Value) (uint64, error) {
 	case *BigInt:
 		return hashBig(o.i), nil
 	case *Bytes:
+		if o.mut {
+			return 0, vm.raise(excTypeError, "unhashable type: 'bytearray'")
+		}
 		return hashString(string(o.b)) + 1, nil
 	case *Tuple:
 		if err := vm.enter(); err != nil {

@@ -40,7 +40,7 @@ func init() {
 			return None, nil
 		}})
 	}
-	all := []*Class{clsInt, clsFloat, clsStr, clsBytes, clsList, clsTuple, clsDict, clsSet, clsFrozenSet, clsRange, clsDeque}
+	all := []*Class{clsInt, clsFloat, clsStr, clsBytes, clsBytearray, clsList, clsTuple, clsDict, clsSet, clsFrozenSet, clsRange, clsDeque}
 	for _, c := range all {
 		def(c, map[string]NativeFn{
 			"__repr__": fix("__repr__", 0, func(vm *VM, a []Value) (Value, error) { s, err := vm.repr(a[0]); return vm.str(s), err }),
