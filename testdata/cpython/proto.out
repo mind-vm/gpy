@@ -1,0 +1,8 @@
+o True False False
+TypeError Instance and class checks can only be used with @runtime_checkable protocols
+rex
+4 4 True [9] [0, 1, 2, 3] (1, 2) False <abc> 7 1 1
+exit <class 'ValueError'>
+True True True False True True False True
+Can't instantiate abstract class Shape without an implementation for abstract method 'area'
+True [] True

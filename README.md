@@ -51,7 +51,7 @@ res, err := prog.Run(ctx, gpy.RunOptions{
 
 ## Sprachumfang
 
-Unterstützt werden Funktionen, Closures, Klassen mit Mehrfachvererbung, Generatoren, Comprehensions, `match`, `with`, Dekoratoren, f-Strings und lokale Module.
+Unterstützt werden Funktionen, Closures, Klassen mit Mehrfachvererbung, Generatoren, Comprehensions, `match`, `with`, Dekoratoren, f-Strings und lokale Module. Eigene Klassen können von `dict`, `list`, `str`, `int` und anderen eingebauten Typen erben. `typing.Protocol` und die Protokolle über Methoden wie `__iter__` oder `__len__` funktionieren wie in CPython.
 
 Module: `abc`, `base64`, `bisect`, `collections`, `copy`, `dataclasses`, `datetime`, `enum`, `functools`, `hashlib`, `heapq`, `html`, `itertools`, `json`, `math`, `operator`, `random`, `re`, `statistics`, `string`, `sys` (Auszug), `textwrap`, `time`, `types`, `typing`, `zoneinfo`
 
@@ -59,7 +59,6 @@ Module: `abc`, `base64`, `bisect`, `collections`, `copy`, `dataclasses`, `dateti
 
 **Wichtige Abweichungen von CPython**
 
-- Eigene Klassen können nicht von `dict`, `list`, `str` oder `int` erben. Ausnahme: Enums mit `str` oder `int`.
 - Es fehlen `decimal`, `fractions`, `uuid`, `csv`, komplexe Zahlen, `bytearray`, Metaklassen und reguläre Ausdrücke auf Bytes.
 - `random` liefert bei gleichem Startwert andere Zahlen als CPython.
 - Mengen behalten die Reihenfolge des Einfügens.

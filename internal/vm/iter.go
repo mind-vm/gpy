@@ -698,7 +698,7 @@ func (vm *VM) index(v Value, what string) (int, error) {
 				return int(i), nil
 			}
 		}
-		if o.cls.mixin == clsInt {
+		if o.cls.mixin == clsInt || o.cls.native == clsInt {
 			return vm.index(unwrapEnum(v), what)
 		}
 	}
@@ -897,6 +897,17 @@ func (vm *VM) getItem(c, k Value) (Value, error) {
 		return o.getItem(vm, k)
 	case *Instance:
 		if f, ok := vm.lookup(o.cls, "__getitem__"); ok {
+			if n, native := f.ref.(*Native); native && n.self != nil {
+				if d, ok := o.data.ref.(*Dict); ok {
+					if m, ok := vm.lookup(o.cls, "__missing__"); ok {
+						v, found, err := d.get(vm, k)
+						if found || err != nil {
+							return v, err
+						}
+						return vm.callArgs(m, c, k)
+					}
+				}
+			}
 			return vm.callArgs(f, c, k)
 		}
 		if o.cls.mixin == clsStr {

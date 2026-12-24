@@ -534,20 +534,22 @@ func (vm *VM) fillNamed(c *Class, defs []Value) {
 		if _, ok := c.attrs[f]; ok && len(refs) == 0 {
 			continue
 		}
-		setAttr(c, f, obj(&Property{get: vm.native(f, nil, func(vm *VM, a []Value, kw KW) (Value, error) {
+		get := vm.native(f, nil, func(vm *VM, a []Value, kw KW) (Value, error) {
 			t, ok := a[0].ref.(*Tuple)
 			if !ok || i >= len(t.items) {
 				return None, vm.raise(excTypeError, "descriptor requires a '%s' object", c.name)
 			}
 			return t.items[i], nil
-		})}))
+		})
+		get.ref.(*Native).self = c
+		setAttr(c, f, obj(&Property{get: get}))
 	}
 	meth := func(n string, fn NativeFn) {
 		if _, ok := c.attrs[n]; ok {
 			return
 		}
 		v := vm.native(n, refs, fn)
-		v.ref.(*Native).kind = nkMethod
+		v.ref.(*Native).kind, v.ref.(*Native).self = nkMethod, c
 		setAttr(c, n, v)
 	}
 	meth("_asdict", func(vm *VM, a []Value, kw KW) (Value, error) {
@@ -691,9 +693,9 @@ var abcForms = map[string]func(vm *VM, v Value) bool{
 	"MutableSet":      func(vm *VM, v Value) bool { s, ok := v.ref.(*Set); return ok && !s.frozen },
 }
 
-func isMapping(vm *VM, v Value) bool { _, ok := v.ref.(*Dict); return ok }
+func isMapping(vm *VM, v Value) bool { _, ok := unwrapEnum(v).ref.(*Dict); return ok }
 func isSequence(vm *VM, v Value) bool {
-	switch v.ref.(type) {
+	switch unwrapEnum(v).ref.(type) {
 	case *List, *Tuple, *Str, *Bytes, *Range, *Deque:
 		return true
 	}

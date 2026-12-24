@@ -1,0 +1,12 @@
+{'a': 1, 'b': 2} 2 1 2 ['B'] True True True Config ['a', 'b'] {"a": 1, "b": 2} {'a': 1, 'b': 2, 'z': 0} {'a': 1, 'b': 2} 5
+xx {} [('x', 'xx')] xx False
+[1, 2] 3 3 [1, 2] [1, 2, 3, 9] [0, 1, 2, 3] True True 3 3 [1, 2] 1
+[1, 2] [1, 2, 7] Stack 7 True
+bob BOB! bobx True 1 2   bob| 3 b bob-bob 'bob' coc
+3.00 10 True 20 True 0.03
+5.0 P(x=3, y=4) P(x=0, y=4) 3 3 4 True
+(1, 2) 1 2
+Tags({'a'}) True ['a', 'b'] True
+[1] 1
+1 {'b': 2}
+multiple bases have instance lay-out conflict

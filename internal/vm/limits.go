@@ -309,6 +309,7 @@ func (t *tracer) scan(o Object) {
 	case *Instance:
 		t.size += int64(72 + 24*cap(o.slots))
 		t.values(o.slots)
+		t.value(o.data)
 		t.object(o.cls)
 		if e := o.exc; e != nil {
 			t.size += int64(120 + 48*len(e.tb))

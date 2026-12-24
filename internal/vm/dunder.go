@@ -18,11 +18,32 @@ func init() {
 	contains := fix("__contains__", 1, func(vm *VM, a []Value) (Value, error) { ok, err := vm.contains(a[0], a[1]); return Bool(ok), err })
 	iter := fix("__iter__", 0, func(vm *VM, a []Value) (Value, error) { return vm.iter(a[0]) })
 	get := fix("__getitem__", 1, func(vm *VM, a []Value) (Value, error) { return vm.getItem(a[0], a[1]) })
+	// Constructors of mutable containers, for super().__init__(...).
+	for _, c := range []*Class{clsList, clsDict, clsSet, clsDeque, clsDefaultDict, clsCounter, clsOrderedDict} {
+		def(c, map[string]NativeFn{"__init__": func(vm *VM, a []Value, kw KW) (Value, error) {
+			v, err := c.new(vm, c, a[1:], kw)
+			if err != nil {
+				return None, err
+			}
+			switch o := a[0].ref.(type) {
+			case *List:
+				o.items = v.ref.(*List).items
+			case *Dict:
+				n := v.ref.(*Dict)
+				o.table, o.factory = n.table, n.factory
+			case *Set:
+				o.d = v.ref.(*Set).d
+			case *Deque:
+				n := v.ref.(*Deque)
+				o.buf, o.head, o.n, o.maxlen = n.buf, n.head, n.n, n.maxlen
+			}
+			return None, nil
+		}})
+	}
 	all := []*Class{clsInt, clsFloat, clsStr, clsBytes, clsList, clsTuple, clsDict, clsSet, clsFrozenSet, clsRange, clsDeque}
 	for _, c := range all {
 		def(c, map[string]NativeFn{
 			"__repr__": fix("__repr__", 0, func(vm *VM, a []Value) (Value, error) { s, err := vm.repr(a[0]); return vm.str(s), err }),
-			"__str__":  fix("__str__", 0, func(vm *VM, a []Value) (Value, error) { return vm.strValue(a[0]) }),
 			"__hash__": fix("__hash__", 0, func(vm *VM, a []Value) (Value, error) { return builtinFuncs["hash"](vm, a, KW{}) }),
 			"__bool__": fix("__bool__", 0, func(vm *VM, a []Value) (Value, error) { t, err := vm.truth(a[0]); return Bool(t), err }),
 			"__format__": fix("__format__", 1, func(vm *VM, a []Value) (Value, error) {
@@ -36,6 +57,7 @@ func init() {
 		})
 		for op, n := range cmpNames {
 			def(c, map[string]NativeFn{n[0]: fix(n[0], 1, func(vm *VM, a []Value) (Value, error) {
+				a[1] = unwrapEnum(a[1])
 				if a[0].ref.class() != a[1].ref.class() && !(isNumber(a[0]) && isNumber(a[1])) {
 					return NotImpl, nil
 				}
@@ -64,8 +86,8 @@ func init() {
 			}
 			o := syntax.Op(op)
 			def(c, map[string]NativeFn{
-				n[0]: fix(n[0], 1, func(vm *VM, a []Value) (Value, error) { return vm.binaryNI(o, a[0], a[1]) }),
-				n[1]: fix(n[1], 1, func(vm *VM, a []Value) (Value, error) { return vm.binaryNI(o, a[1], a[0]) }),
+				n[0]: fix(n[0], 1, func(vm *VM, a []Value) (Value, error) { return vm.binaryNI(o, a[0], unwrapEnum(a[1])) }),
+				n[1]: fix(n[1], 1, func(vm *VM, a []Value) (Value, error) { return vm.binaryNI(o, unwrapEnum(a[1]), a[0]) }),
 			})
 		}
 		if c != clsInt && c != clsFloat {
@@ -74,6 +96,9 @@ func init() {
 				def(c, map[string]NativeFn{"__getitem__": get})
 			}
 			delAttr(c, "__bool__")
+		}
+		if c == clsStr {
+			def(c, map[string]NativeFn{"__str__": fix("__str__", 0, func(vm *VM, a []Value) (Value, error) { return a[0], nil })})
 		}
 	}
 	for _, c := range []*Class{clsList, clsDict, clsDeque} {

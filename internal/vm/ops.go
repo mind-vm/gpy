@@ -187,10 +187,17 @@ type operand interface {
 	binary(vm *VM, op syntax.Op, other Value, rev bool) (Value, error)
 }
 
+// unwrapEnum returns the builtin value behind an enum member with a str or
+// int mixin, or behind an instance of a class extending a builtin type.
 func unwrapEnum(v Value) Value {
-	if o, ok := v.ref.(*Instance); ok && o.cls.mixin != nil {
-		if x, ok := o.getSlot("_value_"); ok {
-			return x
+	if o, ok := v.ref.(*Instance); ok {
+		if o.data.ref != nil {
+			return o.data
+		}
+		if o.cls.mixin != nil {
+			if x, ok := o.getSlot("_value_"); ok {
+				return x
+			}
 		}
 	}
 	return v

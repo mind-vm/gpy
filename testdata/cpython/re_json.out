@@ -1,0 +1,15 @@
+[('a', 'b'), ('cc', 'dd')] a2b44 ['a', 'b', 'c']
+<re.Match object; span=(3, 10), match='2024-05'> {'y': '2024', 'm': '05'} (8, 10)
+<Hello >world hello x ('a', 'bcd', '')
+['22', '44'] -a-b--d- <re.Match object; span=(0, 4), match='abba'>
+{
+  "a": [
+    1,
+    2.5,
+    null,
+    true
+  ],
+  "\u00fc": "\u00e9\n"
+} {'x': [1, 2000.0, 'é'], 'y': {}}
+Illegal trailing comma before end of object: line 1 column 8 (char 7)
+['a', '-', 'b', None, 'c'] ['', 'c'] re.compile('a.c', re.IGNORECASE|re.DOTALL)

@@ -64,7 +64,16 @@ func initTyping() {
 		"assert_never": func(vm *VM, a []Value, kw KW) (Value, error) {
 			return None, vm.raise(excAssertionError, "Expected code to be unreachable")
 		},
-		"assert_type": ident, "reveal_type": ident, "overload": ident, "final": ident, "override": ident, "runtime_checkable": ident, "no_type_check": ident,
+		"assert_type": ident, "reveal_type": ident, "overload": ident, "final": ident, "override": ident,
+		"runtime_checkable": func(vm *VM, a []Value, kw KW) (Value, error) {
+			if len(a) == 1 {
+				if c, ok := a[0].ref.(*Class); ok && c.protocol() {
+					c.checkable = true
+					return a[0], nil
+				}
+			}
+			return None, vm.raise(excTypeError, "@runtime_checkable can be only applied to protocol classes")
+		}, "no_type_check": ident,
 		"TypeVar": tv, "ParamSpec": tv, "TypeVarTuple": tv,
 		"NewType": func(vm *VM, a []Value, kw KW) (Value, error) {
 			if len(a) != 2 {
@@ -2408,6 +2417,13 @@ func (vm *VM) copyValue(v Value, deep bool, memo map[Object]Value) (Value, error
 			n.exc = &excData{args: o.exc.args}
 		}
 		memo[o] = obj(n)
+		if o.data.ref != nil {
+			d, err := vm.copyValue(o.data, deep, memo)
+			if err != nil {
+				return None, err
+			}
+			n.data = d
+		}
 		for i, x := range n.slots {
 			y, err := sub(x)
 			if err != nil {

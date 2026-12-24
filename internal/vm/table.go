@@ -401,6 +401,9 @@ func (vm *VM) hashInstance(o *Instance) (uint64, error) {
 		return vm.idHash(obj(o)), nil
 	}
 	if f, ok := vm.lookup(o.cls, "__hash__"); ok {
+		if n, native := f.ref.(*Native); native && o.data.ref != nil && n.self != nil {
+			return vm.hash(o.data)
+		}
 		if f.isNone() {
 			return 0, vm.raise(excTypeError, "unhashable type: '%s'", o.cls.name)
 		}

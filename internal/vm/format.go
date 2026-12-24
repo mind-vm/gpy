@@ -363,6 +363,15 @@ func (vm *VM) repr(v Value) (string, error) {
 			if err != nil {
 				return "", err
 			}
+			if x, ok := o.data.ref.(*Set); ok {
+				if n, native := f.ref.(*Native); native && n.self != nil {
+					s := strings.TrimSuffix(strings.TrimPrefix(r.ref.(*Str).s, "frozenset("), ")")
+					if x.d.live == 0 {
+						s = ""
+					}
+					return o.cls.name + "(" + strings.TrimPrefix(s, "set(") + ")", nil
+				}
+			}
 			s, ok := r.ref.(*Str)
 			if !ok {
 				return "", vm.raise(excTypeError, "__repr__ returned non-string (type %s)", typeName(r))

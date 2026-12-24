@@ -132,6 +132,13 @@ var (
 			return None, vm.raise(excTypeError, "object.__new__(%s) is not safe, use %s.__new__()", c.name, c.name)
 		}
 		v := vm.newInstance(c)
+		if c.native != nil { // tuple.__new__(cls, items) and the like
+			d, _, err := vm.nativeData(c, a[1:], kw)
+			if err != nil {
+				return None, err
+			}
+			v.ref.(*Instance).data = d
+		}
 		if c.exc {
 			v.ref.(*Instance).exc = &excData{args: vm.tuple(append([]Value(nil), a[1:]...))}
 		}
@@ -336,6 +343,13 @@ func (vm *VM) getAttrPlain(v Value, n string, hook bool) (Value, error) {
 		if hook {
 			if f, ok := vm.lookup(o.cls, "__getattr__"); ok {
 				return vm.callArgs(f, v, vm.str(n))
+			}
+		}
+		if o.data.ref != nil {
+			if h, ok := o.data.ref.(attrHolder); ok {
+				if x, ok, err := h.attr(vm, n); ok || err != nil {
+					return x, err
+				}
 			}
 		}
 		if o.cls.mixin != nil {
@@ -1043,7 +1057,7 @@ func (vm *VM) newClass(desc *Tuple, bases, kwv []Value, module string, body *fco
 		switch b {
 		case clsStr, clsInt, clsFloat:
 			if c.enum == nil {
-				return nil, vm.raise(excTypeError, "subclassing '%s' is not supported", b.name)
+				break
 			}
 			if b != clsFloat {
 				c.mixin = b
@@ -1055,15 +1069,24 @@ func (vm *VM) newClass(desc *Tuple, bases, kwv []Value, module string, body *fco
 				continue
 			}
 		}
-		if b.named != nil && b.user {
-			return nil, vm.raise(excTypeError, "subclassing a namedtuple is not supported")
+		native := b.native
+		if b.named != nil {
+			native = b
 		}
 		if !b.user && !b.exc && b.enum == nil {
 			switch b {
 			case clsObject, clsABC, clsGeneric, clsProtocol:
+			case clsDict, clsList, clsSet, clsFrozenSet, clsTuple, clsStr, clsInt, clsFloat, clsBytes, clsDeque, clsDefaultDict, clsCounter, clsOrderedDict:
+				native = b
 			default:
 				return nil, vm.raise(excTypeError, "subclassing '%s' is not supported", b.name)
 			}
+		}
+		if native != nil {
+			if c.native != nil && c.native != native || c.exc || c.enum != nil {
+				return nil, vm.raise(excTypeError, "multiple bases have instance lay-out conflict")
+			}
+			c.native = native
 		}
 		keep = append(keep, b)
 	}
@@ -1501,7 +1524,13 @@ func (vm *VM) checkClass(c *Class, t Value, msg string, inst Value) (bool, error
 		if c.isSub(o) || c.mixin != nil && c.mixin == o {
 			return true, nil
 		}
-		if o.enum == nil && o.user && o.protocol() && inst.ref != nil {
+		if o.user && o.protocol() {
+			if !o.checkable {
+				return false, vm.raise(excTypeError, "Instance and class checks can only be used with @runtime_checkable protocols")
+			}
+			if inst.ref == nil {
+				return vm.classImplements(c, o), nil
+			}
 			return vm.implements(inst, o), nil
 		}
 		return false, nil
@@ -1541,11 +1570,38 @@ func (c *Class) protocol() bool {
 	return false
 }
 
-func (vm *VM) implements(v Value, p *Class) bool {
-	for _, n := range p.order {
-		if strings.HasPrefix(n, "__") && n != "__call__" && n != "__len__" && n != "__iter__" {
+// members lists the methods and attributes a protocol requires.
+func (p *Class) members() []string {
+	var out []string
+	for _, m := range p.mro {
+		if !m.user {
 			continue
 		}
+		for _, n := range m.order {
+			switch n {
+			case "__init__", "__hash__", "__doc__", "__module__", "__slots__", "__init_subclass__", "__class_getitem__", "__new__":
+			default:
+				out = append(out, n)
+			}
+		}
+		for _, a := range m.annots {
+			out = append(out, a[0])
+		}
+	}
+	return out
+}
+
+func (vm *VM) classImplements(c, p *Class) bool {
+	for _, n := range p.members() {
+		if _, ok := vm.lookup(c, n); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func (vm *VM) implements(v Value, p *Class) bool {
+	for _, n := range p.members() {
 		if _, err := vm.getAttr(v, n); err != nil {
 			return false
 		}

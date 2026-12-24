@@ -226,26 +226,28 @@ type Super struct {
 // Class is a Python type, builtin or user defined.
 type Class struct {
 	hdr
-	name   string
-	module string
-	qual   string
-	bases  []*Class
-	mro    []*Class
-	attrs  map[string]Value
-	order  []string
-	annots [][2]string
-	doc    Value
-	new    func(vm *VM, cls *Class, a []Value, kw KW) (Value, error)
-	user   bool
-	exc    bool
-	cache  map[string]Value
-	ver    uint32
-	enum   *enumInfo
-	data   *dataInfo
-	named  []string // namedtuple fields
-	mixin  *Class   // str or int mixed into an enum
-	abstr  []string
-	kw     KW // class keywords until the body has run
+	name      string
+	module    string
+	qual      string
+	bases     []*Class
+	mro       []*Class
+	attrs     map[string]Value
+	order     []string
+	annots    [][2]string
+	doc       Value
+	new       func(vm *VM, cls *Class, a []Value, kw KW) (Value, error)
+	user      bool
+	exc       bool
+	cache     map[string]Value
+	ver       uint32
+	enum      *enumInfo
+	data      *dataInfo
+	named     []string // namedtuple fields
+	native    *Class   // builtin type this class extends
+	checkable bool     // protocol usable with isinstance
+	mixin     *Class   // str or int mixed into an enum
+	abstr     []string
+	kw        KW // class keywords until the body has run
 }
 
 // Instance is an instance of a user class or an exception.
@@ -255,6 +257,7 @@ type Instance struct {
 	shape *shape
 	slots []Value
 	exc   *excData
+	data  Value // builtin value of classes extending dict, list, str, ...
 }
 
 type excData struct {

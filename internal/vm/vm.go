@@ -199,9 +199,7 @@ func (vm *VM) Run(ctx context.Context, p *Program) (v Value, err error) {
 	defer vm.guard(&err)
 	vm.prog = p
 	vm.begin(ctx)
-	if ctx.Done() != nil {
-		defer context.AfterFunc(ctx, func() { vm.stop.Store(true) })()
-	}
+	defer vm.watch(ctx)()
 	if err := ctx.Err(); err != nil {
 		return None, &LimitError{Kind: LimitCanceled, Cause: err}
 	}
@@ -216,6 +214,95 @@ func (vm *VM) Run(ctx context.Context, p *Program) (v Value, err error) {
 		}
 	}
 	return vm.runModule(p.main, m)
+}
+
+// watch interrupts the VM when ctx ends, until the returned func is called.
+func (vm *VM) watch(ctx context.Context) func() {
+	if ctx.Done() == nil {
+		return func() {}
+	}
+	fired := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() { vm.stop.Store(true); close(fired) })
+	return func() {
+		if !stop() {
+			<-fired // must not hit a later feed
+		}
+	}
+}
+
+// Feed executes a program compiled against the globals of the previous
+// feeds: its global slots start with the existing ones. Variables, functions
+// and modules persist. The limits apply to each feed, except for memory.
+func (vm *VM) Feed(ctx context.Context, p *Program, globals map[string]Value) (v Value, err error) {
+	defer vm.guard(&err)
+	// Reset what an error in an earlier feed may have left behind.
+	for vm.depth > 0 {
+		vm.popFrame()
+	}
+	clear(vm.stack[:min(vm.top, len(vm.stack))])
+	clear(vm.pins)
+	vm.top, vm.nested, vm.pins, vm.reprs, vm.deferred = 0, 0, vm.pins[:0], nil, nil
+	vm.lim = vm.opt.Limits
+	vm.steps, vm.budget, vm.grant, vm.nextClock = 0, 0, 0, 0
+	vm.hostTime, vm.hostCalls, vm.outBytes, vm.truncated = 0, 0, 0, false
+	vm.total, vm.peak, vm.traces = 0, 0, 0
+	vm.stop.Store(false)
+
+	if vm.prog == nil {
+		vm.prog = &Program{mods: map[string]*progModule{}}
+	}
+	for n, m := range p.mods {
+		if vm.prog.mods[n] == nil {
+			vm.prog.mods[n] = m
+		}
+	}
+	vm.begin(ctx)
+	defer vm.watch(ctx)()
+	if err := ctx.Err(); err != nil {
+		return None, &LimitError{Kind: LimitCanceled, Cause: err}
+	}
+	m := vm.modules["__main__"]
+	if m == nil {
+		m = vm.newModule(p.main, "__main__")
+		vm.modules["__main__"] = m
+	} else {
+		old := len(m.slots)
+		m.index = p.main.index
+		vm.charge(int64(25 * (len(p.main.pre) - old)))
+		for i := old; i < len(p.main.pre); i++ {
+			m.slots = append(m.slots, p.main.pre[i])
+			m.builtin = append(m.builtin, p.main.pre[i].ref != nil)
+		}
+		for n, i := range m.index {
+			if v, ok := m.extra[n]; ok && i >= old {
+				m.slots[i], m.builtin[i] = v, false
+				delete(m.extra, n)
+			}
+		}
+	}
+	for n, v := range globals {
+		if i, ok := m.index[n]; ok {
+			m.slots[i], m.builtin[i] = v, false
+		} else {
+			vm.setExtra(m, n, v)
+		}
+	}
+	return vm.runModule(p.main, m)
+}
+
+// GlobalNames lists the variables a session has defined.
+func (vm *VM) GlobalNames() []string {
+	m := vm.modules["__main__"]
+	if m == nil {
+		return nil
+	}
+	var out []string
+	for _, n := range moduleNames(m) {
+		if v, ok := m.get(n); ok && v.ref != nil {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 func (vm *VM) begin(ctx context.Context) {
@@ -429,6 +516,11 @@ func (vm *VM) invoke(at, sp int, names []string) (bool, error) {
 			n := len(names)
 			if fn.self != nil && (first >= sp-n || !st[first].ref.class().isSub(fn.self)) {
 				return false, vm.badSelf(fn, st[first:sp-n])
+			}
+			if fn.self != nil {
+				if o, ok := st[first].ref.(*Instance); ok && o.data.ref != nil {
+					st[first] = o.data
+				}
 			}
 			var kw KW
 			if n > 0 {
@@ -691,6 +783,7 @@ func (vm *VM) construct(cls *Class, at, first, sp int, names []string) (bool, er
 		return false, vm.raise(excTypeError, "Can't instantiate abstract class %s without an implementation for abstract %s %s", cls.name, s, quoteList(cls.abstr))
 	}
 	var self Value
+	custom := false
 	if nw, ok := vm.lookup(cls, "__new__"); ok && nw.ref != Object(objectNew) {
 		if s, ok := nw.ref.(*StaticMethod); ok {
 			nw = s.fn
@@ -703,16 +796,27 @@ func (vm *VM) construct(cls *Class, at, first, sp int, names []string) (bool, er
 			st[at] = v
 			return false, nil
 		}
-		self = v
+		self, custom = v, true
 	} else {
 		self = vm.newInstance(cls)
+		if cls.native != nil {
+			v, own, err := vm.nativeData(cls, args, kw)
+			if err != nil {
+				return false, err
+			}
+			self.ref.(*Instance).data = v
+			if init, _ := vm.lookup(cls, "__init__"); own && init.ref == Object(objectInit) {
+				st[at] = self
+				return false, nil
+			}
+		}
 		if cls.exc {
 			self.ref.(*Instance).exc = &excData{args: vm.tuple(append([]Value(nil), args...))}
 		}
 	}
 	init, ok := vm.lookup(cls, "__init__")
 	if !ok || init.ref == Object(objectInit) {
-		if (len(args) > 0 || n > 0) && !cls.exc {
+		if (len(args) > 0 || n > 0) && !cls.exc && !custom {
 			return false, vm.raise(excTypeError, "%s() takes no arguments", cls.name)
 		}
 		st[at] = self
@@ -735,6 +839,22 @@ func (vm *VM) construct(cls *Class, at, first, sp int, names []string) (bool, er
 	}
 	st[at] = self
 	return false, nil
+}
+
+// nativeData creates the builtin value of an instance. Mutable containers
+// start empty and are filled by __init__; for the others own is set and the
+// constructor arguments have been used.
+func (vm *VM) nativeData(cls *Class, args []Value, kw KW) (v Value, own bool, err error) {
+	switch cls.native {
+	case clsList, clsDict, clsSet, clsDeque, clsDefaultDict, clsCounter, clsOrderedDict:
+		v, err = cls.native.new(vm, cls.native, nil, KW{})
+		return v, false, err
+	}
+	if init, _ := vm.lookup(cls, "__init__"); init.ref != Object(objectInit) && len(kw.names) > 0 {
+		kw = KW{} // keyword arguments are meant for __init__
+	}
+	v, err = cls.native.new(vm, cls.native, args, kw)
+	return v, true, err
 }
 
 func (vm *VM) newInstance(cls *Class) Value {
@@ -1415,14 +1535,14 @@ func (vm *VM) run(err error) (Value, error) {
 			}
 			st[sp-1] = v
 		case compile.OpMatchSeq:
-			st[sp-1] = Bool(matchSeq(st[sp-1], a>>1, a&1 == 1))
+			st[sp-1] = Bool(matchSeq(unwrapEnum(st[sp-1]), a>>1, a&1 == 1))
 		case compile.OpMatchMap:
-			_, ok = st[sp-1].ref.(*Dict)
+			_, ok = unwrapEnum(st[sp-1]).ref.(*Dict)
 			st[sp-1] = Bool(ok)
 		case compile.OpMatchKey:
 			sp--
 			f.ip = ip
-			if v, ok, err = st[sp-1].ref.(*Dict).get(vm, st[sp]); err != nil {
+			if v, ok, err = unwrapEnum(st[sp-1]).ref.(*Dict).get(vm, st[sp]); err != nil {
 				goto fail
 			}
 			st[base+a] = v
@@ -1431,7 +1551,7 @@ func (vm *VM) run(err error) (Value, error) {
 			f.ip = ip
 			d := vm.dict()
 			sp -= a
-			if err = d.copyFrom(vm, &st[sp-1].ref.(*Dict).table); err != nil {
+			if err = d.copyFrom(vm, &unwrapEnum(st[sp-1]).ref.(*Dict).table); err != nil {
 				goto fail
 			}
 			for i := range a {

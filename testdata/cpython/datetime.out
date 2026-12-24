@@ -1,0 +1,16 @@
+2024-02-29 datetime.date(2024, 2, 29) 2025-03-01 Thursday 29 February 2024 060 08 09 datetime.IsoCalendarDate(year=2024, week=9, weekday=4) 3
+2024-03-31 01:30:00+01:00 2024-03-31 00:30:00+00:00 datetime.datetime(2024, 3, 31, 1, 30, tzinfo=zoneinfo.ZoneInfo(key='Europe/Berlin')) 2024-03-31T03:30:00+02:00
+2024-05-01 13:45:10.250000+02:00 2024-01-02 03:04:05+00:00
+-1 day, 0:00:05 datetime.timedelta(seconds=5400) 2:30:00 3 -1 day, 0:00:00 2 days, 0:00:00 4 days, 12:00:00
+365 days, 0:00:00 True 15:00 PM 
+2.5 1.2583057392117916 2.5 [1.5, 3.0, 4.5] 0.6666666666666666
+The quick brown fox
+jumps over the lazy
+dog and well-known
+runs a
+  b
+c Hello [...]
+0 [1, 5, 4] [3, 2] [1, 2, 3, 4] 2
+2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881 b'aGk=' &lt;a href=&#x27;x&#x27;&gt;
+month must be in 1..12, not 13
+Invalid isoformat string: 'x'

@@ -85,6 +85,11 @@ func Host(name string, fn HostFunc, done func(*HostCall)) Value {
 	}})
 }
 
+// CallHost runs a host function and turns panics into errors.
+func CallHost(ctx context.Context, fn HostFunc, c *HostCall) (any, error) {
+	return callHost(ctx, fn, c)
+}
+
 func callHost(ctx context.Context, fn HostFunc, c *HostCall) (r any, err error) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -223,6 +228,9 @@ func (x *exchange) toGo(v Value) (any, error) {
 	case goer:
 		return o.toGo(), nil
 	case *Instance:
+		if o.data.ref != nil {
+			return x.toGo(o.data)
+		}
 		if o.cls.enum != nil {
 			y, _ := o.getSlot("_value_")
 			return x.toGo(y)
@@ -257,6 +265,9 @@ func (vm *VM) ResultToGo(v Value) (any, error) {
 	}
 	return g, err
 }
+
+// Ordered is a dict with a defined order, as received from another process.
+type Ordered struct{ Keys, Vals []any }
 
 var timeType = reflect.TypeFor[time.Time]()
 
@@ -301,6 +312,27 @@ func (vm *VM) FromGo(x any) (Value, error) {
 		return vm.fromTime(x)
 	case time.Duration:
 		return Float(x.Seconds()), nil
+	case *Ordered:
+		if err := vm.enter(); err != nil {
+			return None, err
+		}
+		defer vm.leave()
+		d := vm.dict()
+		defer vm.pin(obj(d))()
+		for i := range x.Keys {
+			k, err := vm.FromGo(x.Keys[i])
+			if err != nil {
+				return None, err
+			}
+			v, err := vm.FromGo(x.Vals[i])
+			if err != nil {
+				return None, err
+			}
+			if err := d.set(vm, k, v); err != nil {
+				return None, err
+			}
+		}
+		return obj(d), nil
 	}
 	return vm.fromReflect(reflect.ValueOf(x))
 }

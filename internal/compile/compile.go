@@ -75,6 +75,11 @@ type compiler struct {
 // Compile compiles a parsed module. If value is set, the value of a trailing
 // expression statement becomes the result of the module.
 func Compile(m *syntax.Module, name string, pkg, value bool) (mod *Module, err error) {
+	return CompileWith(m, name, pkg, value, nil)
+}
+
+// CompileWith is Compile for a module whose first global slots are given.
+func CompileWith(m *syntax.Module, name string, pkg, value bool, globals []string) (mod *Module, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			if e, ok := r.(*syntax.Error); ok {
@@ -86,6 +91,9 @@ func Compile(m *syntax.Module, name string, pkg, value bool) (mod *Module, err e
 	}()
 	an := &analyzer{file: m.File, scopes: map[any]*scope{}}
 	u := &unit{file: m.File, name: name, pkg: pkg, an: an, globalIx: map[string]int{}}
+	for _, g := range globals {
+		u.global(g)
+	}
 	root := newScope(scModule, nil)
 	an.in(root, m, func() { an.stmts(m.Body) })
 	an.resolve()
