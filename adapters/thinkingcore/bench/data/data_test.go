@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/mind-vm/gpy"
@@ -152,5 +153,27 @@ func TestLoop(t *testing.T) {
 	}
 	if err != nil || finished != 32 {
 		t.Fatalf("got %d finished runs, want 32: %v", finished, err)
+	}
+}
+
+// Without credits every request fails: the test must end, not retry each run.
+func TestNoCredits(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(429)
+		io.WriteString(w, `{"error":{"code":"insufficient_quota"}}`)
+	}))
+	defer srv.Close()
+	t.Setenv("MELIOUS_API_KEY", "test")
+	file := filepath.Join(t.TempDir(), "results.jsonl")
+	if err := test([]string{"m"}, srv.URL, file, 1, 1_000_000, 2, false); err != nil {
+		t.Fatal(err)
+	}
+	if n := requests.Load(); n > 2 {
+		t.Errorf("%d requests after the credits ran out", n)
+	}
+	if all, _ := load(file); len(all) != 0 {
+		t.Errorf("%d runs recorded", len(all))
 	}
 }

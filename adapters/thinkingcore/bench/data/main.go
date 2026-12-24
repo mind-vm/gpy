@@ -74,6 +74,7 @@ type budget struct {
 	mu          sync.Mutex
 	limit, used int
 	held        int
+	stop        error // set when no further request can succeed
 }
 
 var errBudget = errors.New("token limit of the test reached")
@@ -81,6 +82,9 @@ var errBudget = errors.New("token limit of the test reached")
 func (b *budget) take(n int) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.stop != nil {
+		return b.stop
+	}
 	if b.used+b.held+n > b.limit {
 		return errBudget
 	}
@@ -135,6 +139,12 @@ func (c client) complete(ctx context.Context, model string, msgs []message, tool
 		}
 		if err == nil {
 			err = fmt.Errorf("HTTP %d: %.200s", status, b)
+			if status == 401 || status == 402 || bytes.Contains(b, []byte("insufficient_quota")) {
+				c.tokens.mu.Lock()
+				c.tokens.stop = err
+				c.tokens.mu.Unlock()
+				return r, err
+			}
 		}
 		if ctx.Err() != nil || try == 3 || status != 0 && status != 429 && status < 500 {
 			return r, err
@@ -295,8 +305,9 @@ func test(models []string, url, file string, reps, limit, parallel int, only boo
 							mu.Lock()
 							defer mu.Unlock()
 							if r.Aborted {
-								skipped++
-								fmt.Fprintf(os.Stderr, "aborted: %s: %s\n", r.key(), r.Error)
+								if skipped++; skipped <= 10 {
+									fmt.Fprintf(os.Stderr, "aborted: %s: %s\n", r.key(), r.Error)
+								}
 								if r.Turns == 0 {
 									return
 								}
