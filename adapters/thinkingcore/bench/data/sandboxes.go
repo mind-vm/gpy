@@ -98,7 +98,9 @@ func javascript() language {
 	}}
 }
 
-func python(pool *gpy.Pool) language {
+// python keeps the variables between the scripts of a run if keep is set.
+// The recorded test ran without.
+func python(pool *gpy.Pool, keep bool) language {
 	return language{"python", promptPy, func(d *bench.Data) runner {
 		h := gpy.NewHost()
 		must := func(err error) {
@@ -143,10 +145,12 @@ func python(pool *gpy.Pool) language {
 			state = map[string]any{}
 			return dec.Decode(&state)
 		}))
+		var vars []byte
 		return func(ctx context.Context, code string) (string, error) {
 			res, err := pool.Run(ctx, gpy.Job{Name: "script.py", Source: code + "\n_save_state(state)\n", Check: true, RunOptions: gpy.RunOptions{
-				Host: h, Inputs: map[string]any{"state": state},
+				Keep: keep, Vars: vars, Host: h, Inputs: map[string]any{"state": state},
 				Limits: gpy.Limits{Memory: 256 << 20, Steps: gpy.Unlimited, ExecTime: 30 * time.Second, Output: 4 << 20, HostCalls: gpy.Unlimited, Exchange: 64 << 20}}})
+			vars = res.Vars
 			var se *gpy.ScriptError
 			if errors.As(err, &se) {
 				err = errors.New(se.Format())

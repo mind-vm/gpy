@@ -27,7 +27,7 @@ func languages(t *testing.T) []language {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { pool.Close(context.Background()) })
-	return []language{javascript(), python(pool)}
+	return []language{javascript(), python(pool, false), python(pool, true)}
 }
 
 func read(t *testing.T, name string) string {

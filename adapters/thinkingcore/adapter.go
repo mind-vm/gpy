@@ -289,6 +289,11 @@ type Options struct {
 	// position.
 	Now  time.Time
 	Seed uint64
+	// Keep saves the variables of the script in Result.Vars, and Vars are
+	// those of the script before. A suspended script returns the Vars it was
+	// given, as it needs them again.
+	Keep bool
+	Vars []byte
 }
 
 // Run checks and executes a script. The error is a *gpy.CheckError or
@@ -302,7 +307,7 @@ func (r *Runner) Run(ctx context.Context, name, src string, opt Options) (*gpy.R
 	}
 	pyCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	res := &gpy.Result{}
+	res := &gpy.Result{Vars: opt.Vars}
 	var err error
 	ran := false
 	r.run = &run{cancel: cancel}
@@ -310,7 +315,7 @@ func (r *Runner) Run(ctx context.Context, name, src string, opt Options) (*gpy.R
 	r.run.exec = func() {
 		ran = true
 		res, err = r.cfg.Pool.Run(pyCtx, gpy.Job{Tenant: r.cfg.Tenant, Name: name, Source: src, Check: true, RunOptions: gpy.RunOptions{
-			Limits: r.cfg.Limits, Inputs: opt.Inputs, Host: r.host, Seed: &opt.Seed, Now: func() time.Time { return opt.Now }}})
+			Limits: r.cfg.Limits, Inputs: opt.Inputs, Keep: opt.Keep, Vars: opt.Vars, Host: r.host, Seed: &opt.Seed, Now: func() time.Time { return opt.Now }}})
 		if r.run.halted != nil {
 			panic(r.run.halted) // continue to stop the sandbox
 		}

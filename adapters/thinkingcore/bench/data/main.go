@@ -298,7 +298,7 @@ func test(models []string, url, file string, reps, limit, parallel, rpm int, onl
 			}
 			c.tokens.used += r.Prompt + r.Output
 		}
-		langs := []language{javascript(), python(pool)}
+		langs := []language{javascript(), python(pool, false)}
 		var wg sync.WaitGroup
 		var mu sync.Mutex
 		slots := make(chan struct{}, parallel)

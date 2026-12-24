@@ -78,9 +78,34 @@ func main() {
 - Fremde Skripte als `Source` übergeben, nicht als `Program`. Dann liest auch der Parser sie erst im Worker.
 - `MaxRuns: 1` gibt jedem Lauf einen neuen Prozess. Das kostet rund 5 ms pro Lauf, ein wiederverwendeter Worker rund 0,03 ms (gemessen auf einem Mac).
 - `pool.Session` öffnet eine Sitzung, deren Variablen zwischen Läufen erhalten bleiben. Jede Sitzung hat einen eigenen Prozess. Ein erreichtes Limit beendet sie.
+- `Keep` und `Vars` geben Variablen von einem Skript an das nächste weiter, ohne einen Prozess zu belegen (siehe unten).
 - Eigene Fehler: `ErrBusy`, `ErrClosed`, `ErrSessionLost`, `*QuotaError`, `*CheckError`, `*WorkerError`
 - `pool.Stats()` und `PoolConfig.OnRun` liefern Messwerte für das Monitoring.
 - In Tests gehört `gpy.WorkerMain()` in `TestMain`.
+
+### Variablen zwischen Skripten erhalten
+
+Modelle schreiben Skripte wie in einem Notebook und erwarten, dass Variablen aus dem vorigen Skript noch da sind:
+
+```go
+var vars []byte // je Agent, darf auch in einer Datenbank liegen
+for _, src := range scripts {
+    res, err := pool.Run(ctx, gpy.Job{Name: "script.py", Source: src, Check: true,
+        RunOptions: gpy.RunOptions{Host: host, Keep: true, Vars: vars}})
+    vars = res.Vars // immer übernehmen, auch bei Fehlern
+}
+```
+
+- **Bleibt erhalten:** Zahlen, Texte, Listen, Tupel, Sets, Dicts, `Counter`, `defaultdict`, `deque`, Datumswerte, `Decimal` und Importe, jeweils mit genauem Typ. Zeigen zwei Namen auf dieselbe Liste, ist es danach auch noch dieselbe.
+- **Geht verloren:** eigene Funktionen und Klassen, deren Objekte, Generatoren und Variablen über `Limits.Exchange` (8 MB). Benutzt ein späteres Skript so einen Namen, nennt die Prüfung den Grund.
+- **Nach einem Fehler:** Eine Python-Ausnahme behält den Stand bis dahin. Nach einem Limit, Abbruch oder Prüffehler gilt der Stand vor dem Skript.
+- **Speichern:** Nur eigene, unveränderte Daten laden. Beschädigte oder von einer unpassenden gpy-Version stammende Daten ergeben `ErrVars`, dann ohne Variablen neu beginnen.
+
+| | `Keep` und `Vars` | `pool.Session` |
+|---|---|---|
+| Belegt zwischen den Skripten | nur die gespeicherten Bytes | einen Prozess und sein Speicherbudget |
+| Funktionen und Klassen | nein | ja |
+| Übersteht Limits und Neustarts | ja | nein |
 
 ### Worker-Prozess oder im Prozess?
 

@@ -65,6 +65,7 @@ type Options struct {
 	Limits  Limits
 	Stdout  func(string)
 	Globals map[string]Value // names bound before the main module runs
+	Vars    []byte           // variables saved by SaveVars
 	Modules map[string]func(vm *VM) (*Module, error)
 	Now     func() time.Time
 	Seed    *uint64
@@ -73,6 +74,7 @@ type Options struct {
 
 // VM executes one program. It must not be used concurrently.
 type VM struct {
+	lost   map[string]string // variables that could not be saved, with the reason
 	stack  []Value
 	top    int // first free stack slot above all active frames
 	frames []*frame
@@ -210,13 +212,31 @@ func (vm *VM) Run(ctx context.Context, p *Program) (v Value, err error) {
 	}
 	m := vm.newModule(p.main, "__main__")
 	vm.modules["__main__"] = m
-	for n, v := range vm.opt.Globals {
+	vars, lost, err := vm.loadVars(vm.opt.Vars)
+	if err != nil {
+		return None, err
+	}
+	vm.lost = lost
+	set := func(n string, v Value) {
 		if i, ok := m.index[n]; ok {
 			m.slots[i] = v
 			m.builtin[i] = false
 		} else {
 			vm.setExtra(m, n, v)
 		}
+	}
+	for n, v := range vm.opt.Globals {
+		set(n, v)
+	}
+	for n, v := range vars {
+		// Inputs replace variables, but a script may have used the name of
+		// a host function for something else.
+		if g, ok := vm.opt.Globals[n]; ok {
+			if _, native := g.ref.(*Native); !native {
+				continue
+			}
+		}
+		set(n, v)
 	}
 	return vm.runModule(p.main, m)
 }

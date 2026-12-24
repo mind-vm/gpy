@@ -82,7 +82,7 @@ Ein Agent ist ein anderer Nutzer als ein Mensch: Er schreibt schnell viel Code, 
 | Das Skript bricht bei der Hälfte ab | Bisherige Ausgabe, Traceback und Liste der bereits ausgeführten Host-Aufrufe gehen zurück an den Agenten. Sonst wiederholt er womöglich eine Bestellung. |
 | Ein Limit greift | Das Ergebnis nennt Limit und Verbrauch. Das Skript kann den Abbruch nicht mit `except` abfangen. |
 | Das Skript gibt sehr viel aus | Ausgabelimit mit Kennzeichnung der Kürzung. Das schützt auch das Kontextfenster des Modells. |
-| Der Agent arbeitet in mehreren Schritten | Sitzungen behalten Variablen und Funktionen zwischen zwei Ausführungen. |
+| Der Agent arbeitet in mehreren Schritten | `Keep` gibt Variablen als Binärblock an das nächste Skript weiter. Sitzungen behalten zusätzlich Funktionen, belegen aber einen Prozess. |
 | Ein Aufruf braucht menschliche Freigabe | Der Lauf muss Minuten oder Tage warten können, ohne Speicher zu belegen (Abschnitt 8). |
 | Werkzeuge sind langsam | Wartezeit auf Host-Funktionen zählt nicht als Rechenzeit, hat aber ein eigenes Limit. |
 | Ein Lauf soll nachvollziehbar sein | Programm-Hash, Eingaben, Host-Aufrufe und Verbrauch werden protokolliert. |

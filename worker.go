@@ -33,12 +33,12 @@ const (
 	msgHello  = 'H' // protocol version, whether system calls are filtered
 	msgOutput = 'O' // text
 	msgCall   = 'Q' // call number, name, args, kwargs
-	msgDone   = 'D' // value, error, usage, output, truncated, names, warnings
+	msgDone   = 'D' // value, error, usage, output, truncated, names, warnings, variables
 )
 
 const (
 	workerEnv     = "GPY_WORKER"
-	workerVersion = 3
+	workerVersion = 4
 	exitMemory    = 86 // the worker's own memory watchdog
 	exitDeadline  = 87 // the run took much longer than allowed
 	maxProgram    = 64 << 20
@@ -211,12 +211,14 @@ type runMsg struct {
 	now     any   // nil or the frozen time
 	seed    any   // nil or int64
 	sleep   bool
+	keep    bool
+	vars    []byte
 }
 
 func (m *runMsg) fields() []any {
 	l := m.limits
 	return []any{m.hash, m.program, m.name, m.src, m.check, m.session,
-		[]any{l.Memory, l.Steps, l.ExecTime, l.Timeout, l.Depth, l.Output, l.HostCalls, l.Exchange}, m.inputs, m.host, m.now, m.seed, m.sleep, m.stream}
+		[]any{l.Memory, l.Steps, l.ExecTime, l.Timeout, l.Depth, l.Output, l.HostCalls, l.Exchange}, m.inputs, m.host, m.now, m.seed, m.sleep, m.stream, m.keep, m.vars}
 }
 
 func parseRun(body []byte) (m *runMsg, err error) {
@@ -225,7 +227,7 @@ func parseRun(body []byte) (m *runMsg, err error) {
 			m, err = nil, wire.ErrData
 		}
 	}()
-	f, err := wire.Fields(body, 13, true)
+	f, err := wire.Fields(body, 15, true)
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +235,7 @@ func parseRun(body []byte) (m *runMsg, err error) {
 	m = &runMsg{hash: f[0].(string), program: f[1].([]byte), name: f[2].(string), src: f[3].(string), check: f[4].(bool), session: f[5].(bool),
 		limits: Limits{Memory: l[0].(int64), Steps: l[1].(int64), ExecTime: l[2].(time.Duration), Timeout: l[3].(time.Duration),
 			Depth: int(l[4].(int64)), Output: int(l[5].(int64)), HostCalls: int(l[6].(int64)), Exchange: l[7].(int64)},
-		inputs: f[7], host: f[8].([]any), now: f[9], seed: f[10], sleep: f[11].(bool), stream: f[12].(bool)}
+		inputs: f[7], host: f[8].([]any), now: f[9], seed: f[10], sleep: f[11].(bool), stream: f[12].(bool), keep: f[13].(bool), vars: f[14].([]byte)}
 	return m, nil
 }
 
@@ -268,7 +270,7 @@ func (w *worker) job(j workerJob) error {
 	u := res.Usage
 	usage := []any{u.Steps, u.ExecTime, u.HostTime, u.CPUTime, u.PeakMemory, u.LiveMemory, u.Allocated, u.Traces, u.OutputBytes}
 	done := func(v any, err error) error {
-		return w.send(msgDone, v, encodeError(err), usage, out.String(), res.Truncated, names, encodeDiagnostics(res.Warnings))
+		return w.send(msgDone, v, encodeError(err), usage, out.String(), res.Truncated, names, encodeDiagnostics(res.Warnings), res.Vars)
 	}
 	if e := done(res.Value, err); e != nil {
 		return done(nil, fmt.Errorf("result: %w", e))
@@ -285,7 +287,7 @@ func (w *worker) execute(ctx context.Context, m *runMsg, stdout func(string)) (r
 			res, err = &Result{}, &InternalError{Panic: p, Stack: debug.Stack()}
 		}
 	}()
-	res = &Result{}
+	res = &Result{Vars: m.vars}
 	host := NewHost()
 	for i := 0; i+1 < len(m.host); i += 2 {
 		mod, _ := m.host[i].(string)
@@ -361,7 +363,7 @@ func (w *worker) execute(ctx context.Context, m *runMsg, stdout func(string)) (r
 			for n := range inputs {
 				in = append(in, n)
 			}
-			if warnings, err = checkFirst(m.name, m.src, CheckOptions{Modules: w.modules, Host: host, Inputs: in}); err != nil {
+			if warnings, err = checkFirst(m.name, m.src, CheckOptions{Modules: w.modules, Host: host, Inputs: in, Vars: m.vars}); err != nil {
 				return res, nil, err
 			}
 		}
@@ -369,7 +371,7 @@ func (w *worker) execute(ctx context.Context, m *runMsg, stdout func(string)) (r
 			return res, nil, err
 		}
 	}
-	res, err = p.Run(ctx, RunOptions{Limits: m.limits, Inputs: inputs, Host: host, Stdout: stdout, Now: now, Seed: seed, Sleep: m.sleep})
+	res, err = p.Run(ctx, RunOptions{Limits: m.limits, Inputs: inputs, Host: host, Stdout: stdout, Now: now, Seed: seed, Sleep: m.sleep, Keep: m.keep, Vars: m.vars})
 	res.Warnings = warnings
 	return res, nil, err
 }
@@ -489,6 +491,8 @@ func encodeError(err error) any {
 		return []any{"internal", clip(fmt.Sprint(ie.Panic), maxErrText), clip(string(ie.Stack), maxErrText)}
 	case errors.Is(err, ErrSessionLost):
 		return []any{"lost"}
+	case errors.Is(err, ErrVars):
+		return []any{"vars"}
 	}
 	return []any{"other", clip(err.Error(), maxErrText)}
 }
@@ -526,6 +530,8 @@ func decodeError(v any) (err error) {
 		return &InternalError{Panic: f[1].(string), Stack: []byte(f[2].(string))}
 	case "lost":
 		return ErrSessionLost
+	case "vars":
+		return ErrVars
 	}
 	return errors.New(f[1].(string))
 }

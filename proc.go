@@ -207,7 +207,11 @@ func (w *proc) run(ctx context.Context, m *runMsg, opt *RunOptions, res *Result)
 		return nil, true, canceled()
 	}
 	lim := opt.Limits.internal()
-	w.limit.Store(frameLimit(lim))
+	limit := frameLimit(lim)
+	if opt.Keep || len(opt.Vars) > 0 {
+		limit = min(limit+max(lim.Exchange, int64(len(opt.Vars)))+maxOverhead, 1<<30)
+	}
+	w.limit.Store(limit)
 	funcs := map[string]vm.HostFunc{}
 	m.host = m.host[:0]
 	if opt.Host != nil {
@@ -405,7 +409,7 @@ func parseDone(body []byte, res *Result) (names []string, err error) {
 			err = wire.ErrData
 		}
 	}()
-	f, err := wire.Fields(body, 7, false)
+	f, err := wire.Fields(body, 8, false)
 	if err != nil {
 		return nil, wire.ErrData
 	}
@@ -416,6 +420,10 @@ func parseDone(body []byte, res *Result) (names []string, err error) {
 		names = append(names, n.(string))
 	}
 	res.Warnings = decodeDiagnostics(f[6])
+	vars := f[7].([]byte)
 	res.Value, res.Output, res.Truncated = f[0], strings.ToValidUTF8(f[3].(string), "\uFFFD"), f[4].(bool)
+	if len(vars) > 0 {
+		res.Vars = vars
+	}
 	return names, decodeError(f[1])
 }

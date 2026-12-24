@@ -21,4 +21,5 @@ Gemessen am 24.12.2026 nach `RULE.md`: 192 Läufe, 865.028 Tokens, kein Lauf abg
 
 - Python brauchte im Mittel 12 % mehr Tokens, weil die Modelle mehr Runden machten. Der geschriebene Code war etwa gleich lang (836 gegen 884 Zeichen je Lauf).
 - 6 der 7 fehlgeschlagenen Skripte benutzten eine Variable aus einem früheren Skript desselben Laufs. Die Modelle arbeiteten also wie in einem Notebook, obwohl der Prompt sagt, dass nur `state` erhalten bleibt. In JavaScript kam das nicht vor. Das siebte zog zwei Datumstexte voneinander ab.
+- **Nachtrag:** gpy kann Variablen inzwischen erhalten (`Keep`). Alle 204 aufgezeichneten Skripte wurden damit ohne Modell wiederholt (`REPLAY=1 go test -run Replay -v ./bench/data`): Es scheitert nur noch 1 statt 7, die übrigen Ausgaben sind gleich. Ob die Modelle damit weniger Runden brauchen, ist nicht gemessen.
 - In allen 7 Fällen kam das Modell danach trotzdem zur richtigen Antwort.

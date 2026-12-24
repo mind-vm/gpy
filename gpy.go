@@ -82,6 +82,10 @@ type (
 	HostCall = vm.HostCall
 )
 
+// ErrVars is returned if RunOptions.Vars is damaged or was saved by an
+// incompatible version of gpy.
+var ErrVars = vm.ErrVars
+
 // ScriptError is an uncaught Python exception.
 type ScriptError struct {
 	Type      string
@@ -242,6 +246,11 @@ type RunOptions struct {
 	Limits Limits
 	// Inputs are bound as global variables before the script starts.
 	Inputs map[string]any
+	// Keep saves the global variables for the next script, see Result.Vars.
+	Keep bool
+	// Vars are the variables of an earlier script. Inputs replace variables
+	// of the same name.
+	Vars []byte
 	// Host provides the functions the script may call.
 	Host *Host
 	// Stdout receives printed text immediately. If nil, it is collected in
@@ -278,6 +287,17 @@ type Result struct {
 	Truncated bool // output exceeded Limits.Output
 	Usage     Usage
 	HostCalls []HostCall
+	// Vars holds the variables after the run if RunOptions.Keep is set, in a
+	// binary form to be passed to the next run. It can be stored and used by
+	// any process with the same version of gpy.
+	//
+	// Values of the builtin types, dates, decimals and imports are kept with
+	// their exact type. Functions, classes and their instances, generators
+	// and variables larger than Limits.Exchange are left out; the check tells
+	// a later script why such a name is missing. After an uncaught exception
+	// the variables are kept as they were at that point. If the run ended in
+	// another way, or did not start, Vars is what was passed in.
+	Vars []byte
 	// Warnings of the check, if one was requested. The script ran anyway.
 	Warnings []Diagnostic
 }
@@ -287,9 +307,9 @@ type Result struct {
 func (p *Program) Run(ctx context.Context, opt RunOptions) (*Result, error) {
 	ctx, cancel := opt.Limits.timeout(ctx)
 	defer cancel()
-	res := &Result{}
+	res := &Result{Vars: opt.Vars}
 	var out strings.Builder
-	o := vm.Options{Limits: opt.Limits.internal(), Stdout: opt.Stdout, Now: opt.Now, Seed: opt.Seed, Sleep: opt.Sleep}
+	o := vm.Options{Limits: opt.Limits.internal(), Stdout: opt.Stdout, Now: opt.Now, Seed: opt.Seed, Sleep: opt.Sleep, Vars: opt.Vars}
 	if o.Stdout == nil {
 		o.Stdout = func(s string) { out.WriteString(s) }
 	}
@@ -320,6 +340,14 @@ func (p *Program) Run(ctx context.Context, opt RunOptions) (*Result, error) {
 	res.Value = v
 	res.Output = out.String()
 	res.Truncated = m.Truncated()
+	var pe *vm.PyError
+	if opt.Keep && (err == nil || errors.As(err, &pe)) {
+		if vars, e := m.SaveVars(); e == nil {
+			res.Vars = vars
+		} else {
+			err = e
+		}
+	}
 	res.Usage = m.Usage()
 	return res, scriptError(m, err)
 }

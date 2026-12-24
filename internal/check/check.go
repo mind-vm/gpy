@@ -34,7 +34,8 @@ func (d Diagnostic) String() string {
 type Env struct {
 	Funcs   map[string]*syntax.FunctionDef            // host functions
 	Modules map[string]map[string]*syntax.FunctionDef // host modules
-	Names   []string                                  // inputs
+	Names   []string                                  // inputs and variables of an earlier script
+	Lost    map[string]string                         // variables that could not be kept, with the reason
 	// Local returns the names bound by a local module, or nil.
 	Local func(name string) []string
 }
@@ -416,13 +417,13 @@ func (c *checker) load(s *scope, x *syntax.Name) *typ {
 		}
 		return tAny
 	}
-	if f := c.env.Funcs[x.ID]; f != nil {
-		return &typ{k: kFunc, fn: c.signature(c.globals, f, nil)}
-	}
-	for _, n := range c.env.Names {
+	for _, n := range c.env.Names { // these replace host functions
 		if n == x.ID {
 			return tAny
 		}
+	}
+	if f := c.env.Funcs[x.ID]; f != nil {
+		return &typ{k: kFunc, fn: c.signature(c.globals, f, nil)}
 	}
 	if builtinNames[x.ID] {
 		if vm.Unavailable(x.ID) {
@@ -441,7 +442,9 @@ func (c *checker) load(s *scope, x *syntax.Name) *typ {
 	}
 	if !c.star {
 		hint := ""
-		if g := c.closest(s, x.ID); g != "" {
+		if r, ok := c.env.Lost[x.ID]; ok {
+			hint = fmt.Sprintf(": it was not kept from the earlier script (%s), define it again", r)
+		} else if g := c.closest(s, x.ID); g != "" {
 			hint = fmt.Sprintf(", did you mean '%s'?", g)
 		} else if vm.HasModule(x.ID) {
 			hint = fmt.Sprintf(", did you forget 'import %s'?", x.ID)

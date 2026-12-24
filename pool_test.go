@@ -319,7 +319,7 @@ func evilWorker(mode string) {
 		send('H', 99, false)
 		time.Sleep(time.Minute)
 	}
-	send('H', 3, false)
+	send('H', 4, false)
 	r := bufio.NewReader(os.Stdin)
 	for {
 		kind, _, err := wire.ReadFrame(r, func() int64 { return 1 << 30 })
@@ -352,9 +352,9 @@ func evilWorker(mode string) {
 				send('O', strings.Repeat("x", 1000))
 			}
 		case "types":
-			send('D', nil, []any{"script", 1, 2, 3}, usage, "", false, []any{}, []any{})
+			send('D', nil, []any{"script", 1, 2, 3}, usage, "", false, []any{}, []any{}, []byte{})
 		case "usage":
-			send('D', nil, nil, []any{"a"}, "", false, []any{}, []any{})
+			send('D', nil, nil, []any{"a"}, "", false, []any{}, []any{}, []byte{})
 		case "hang":
 		}
 	}

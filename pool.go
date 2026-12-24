@@ -421,8 +421,8 @@ func (p *Pool) checkDrained() {
 // ignores its context, Run does not return before it.
 func (p *Pool) Run(ctx context.Context, job Job) (*Result, error) {
 	start := time.Now()
-	res := &Result{}
 	opt := &job.RunOptions
+	res := &Result{Vars: opt.Vars}
 	if job.Program == nil && opt.Host == nil {
 		opt.Host = NewHost()
 	}
@@ -475,7 +475,7 @@ func (p *Pool) Run(ctx context.Context, job Job) (*Result, error) {
 }
 
 func newRunMsg(opt *RunOptions) *runMsg {
-	m := &runMsg{program: []byte{}, limits: opt.Limits, inputs: opt.Inputs, host: []any{}, sleep: opt.Sleep, stream: opt.Stdout != nil}
+	m := &runMsg{program: []byte{}, limits: opt.Limits, inputs: opt.Inputs, host: []any{}, sleep: opt.Sleep, stream: opt.Stdout != nil, keep: opt.Keep, vars: opt.Vars}
 	if opt.Now != nil {
 		m.now = opt.Now()
 	}
@@ -501,7 +501,7 @@ func (p *Pool) compile(job *Job) (prog *Program, warnings []Diagnostic, err erro
 		for n := range job.Inputs {
 			names = append(names, n)
 		}
-		if warnings, err = checkFirst(job.Name, job.Source, CheckOptions{Modules: p.modules, Host: job.Host, Inputs: names}); err != nil {
+		if warnings, err = checkFirst(job.Name, job.Source, CheckOptions{Modules: p.modules, Host: job.Host, Inputs: names, Vars: job.Vars}); err != nil {
 			return nil, nil, err
 		}
 	}

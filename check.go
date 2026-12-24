@@ -8,6 +8,7 @@ import (
 	"github.com/mind-vm/gpy/internal/check"
 	"github.com/mind-vm/gpy/internal/compile"
 	"github.com/mind-vm/gpy/internal/syntax"
+	"github.com/mind-vm/gpy/internal/vm"
 )
 
 // Diagnostic is one finding of Check. Error marks problems that would most
@@ -19,6 +20,7 @@ type CheckOptions struct {
 	Modules fs.FS    // local modules, as in CompileOptions
 	Host    *Host    // host functions the script may use
 	Inputs  []string // names of the inputs
+	Vars    []byte   // variables of an earlier script, as in RunOptions
 }
 
 // Check looks for errors without running the script: syntax errors, unknown
@@ -37,6 +39,9 @@ func Check(name, src string, opt CheckOptions) []Diagnostic {
 		return []Diagnostic{{File: name, Line: 1, Col: 1, Code: "syntax", Error: true, Message: err.Error()}}
 	}
 	env := check.Env{Names: opt.Inputs, Local: localNames(opt.Modules)}
+	if names, lost, err := vm.VarNames(opt.Vars); err == nil {
+		env.Names, env.Lost = append(names, env.Names...), lost
+	}
 	if opt.Host != nil {
 		env.Funcs = map[string]*syntax.FunctionDef{}
 		for n, f := range opt.Host.funcs {

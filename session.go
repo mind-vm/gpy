@@ -158,6 +158,9 @@ func (s *Session) Close() {
 
 // checkFirst returns the warnings, or a *CheckError if the script has errors.
 func checkFirst(name, src string, opt CheckOptions) ([]Diagnostic, error) {
+	if _, _, err := vm.VarNames(opt.Vars); err != nil {
+		return nil, err
+	}
 	d := Check(name, src, opt)
 	for _, x := range d {
 		if x.Error {
