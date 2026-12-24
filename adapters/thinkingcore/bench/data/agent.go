@@ -82,6 +82,7 @@ type metered struct {
 	c      client
 	last   int
 	tokens *[2]int
+	wait   *time.Duration
 }
 
 func (m *metered) Stream(ctx context.Context, r llm.CompletionRequest, f func(string)) (out llm.CompletionResponse, err error) {
@@ -91,7 +92,9 @@ func (m *metered) Stream(ctx context.Context, r llm.CompletionRequest, f func(st
 	}
 	n := maxReply
 	r.MaxTokens = &n
+	start := time.Now()
 	out, err = m.Client.Stream(ctx, r, f)
+	*m.wait += time.Since(start)
 	used := int(out.InputTokens) + int(out.OutputTokens)
 	m.last = used
 	m.tokens[0] += int(out.InputTokens)
@@ -128,8 +131,9 @@ func init() {
 			return fail(err)
 		}
 		var tokens [2]int
+		var wait time.Duration
 		cfg := agentloop.Config{
-			LLM: &metered{Client: inner, c: c, tokens: &tokens}, Model: model, Channel: agentloop.ChannelTool, RequireScript: true,
+			LLM: &metered{Client: inner, c: c, tokens: &tokens, wait: &wait}, Model: model, Channel: agentloop.ChannelTool, RequireScript: true,
 			Sessions: agentloopmem.NewSessionStore(nil), Steps: agentloopmem.NewStepStore(), Policy: sandbox.PolicyFunc(func(context.Context, sandbox.Call) sandbox.Decision { return sandbox.Allow() }),
 			SandboxBuilder: builder{d, l.name == "python"}, MaxIterations: maxTurns, RunTimeout: 6 * time.Minute,
 		}
@@ -139,6 +143,7 @@ func init() {
 				return fail(err)
 			}
 		}
+		start := time.Now()
 		res, err := agentloop.New(cfg).Run(ctx, agentloop.RunRequest{SessionID: "s", Message: bench.Persona + "\n\n" + t.Prompt, OnEvent: func(e agentloop.RunEvent) {
 			switch e.Type {
 			case "llm_call":
@@ -154,6 +159,7 @@ func init() {
 				out.Notes = append(out.Notes, e.Content)
 			}
 		}})
+		out.Seconds, out.ModelSeconds = time.Since(start).Seconds(), wait.Seconds()
 		out.Prompt, out.Output, out.Answer = tokens[0], tokens[1], res.FinalText
 		switch {
 		case err == nil:

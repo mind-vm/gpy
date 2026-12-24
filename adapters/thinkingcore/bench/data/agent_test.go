@@ -66,7 +66,7 @@ func TestAgent(t *testing.T) {
 		t.Fatalf("%d runs, %v", len(all), err)
 	}
 	for _, r := range all {
-		if !r.Correct || r.Turns != 1 || r.Prompt+r.Output != 1100 {
+		if !r.Correct || r.Seconds <= r.ModelSeconds || r.ModelSeconds <= 0 || r.Turns != 1 || r.Prompt+r.Output != 1100 {
 			t.Errorf("%s: %s %s, %d turns, %d tokens %v", r.key(), r.Why, r.Error, r.Turns, r.Prompt+r.Output, r.Scripts)
 		}
 	}

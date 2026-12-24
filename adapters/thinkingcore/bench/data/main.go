@@ -66,9 +66,11 @@ type result struct {
 	Aborted           bool   `json:",omitempty"` // by the provider or the token limit: only its tokens count
 	Answer            string
 	Turns             int
-	Prompt, Output    int      // tokens
-	Notes             []string `json:",omitempty"` // warnings of the agent loop
-	Scripts           []script
+	Prompt, Output    int // tokens
+	// With -agent: the whole run, and the part of it spent waiting for the model.
+	Seconds, ModelSeconds float64  `json:",omitempty"`
+	Notes                 []string `json:",omitempty"` // warnings of the agent loop
+	Scripts               []script
 }
 
 func (r result) key() string { return fmt.Sprint(r.Lang, "|", r.Model, "|", r.Task, "|", r.Rep) }
