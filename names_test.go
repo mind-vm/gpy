@@ -49,6 +49,10 @@ func TestNames(t *testing.T) {
 			t.Errorf("%s: %d %d %v", src, n.Line, n.Col, err)
 		}
 	}
+	n, err := Names("cell", "import os.path, json as j\nfrom math import (\n  sqrt,\n  pi as p,\n)\nfrom datetime import *\nx = 1")
+	if err != nil || n.Imports["os"] != "os" || n.Imports["j"] != "json" || n.Imports["sqrt"] != "math:sqrt" || n.Imports["p"] != "math:pi" || n.Imports["date"] != "datetime:date" || n.Imports["x"] != "" {
+		t.Errorf("%v %v", n.Imports, err)
+	}
 	var se *SyntaxError
 	if _, err := Names("cell", "x ="); !errors.As(err, &se) {
 		t.Errorf("got %v", err)

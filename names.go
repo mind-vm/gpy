@@ -17,6 +17,9 @@ type ScriptNames struct {
 	// Uses are the global names it uses but does not set. Builtins are left
 	// out. Names used only in functions are included.
 	Uses []string
+	// Imports tells where the names in Sets come from that are imported at
+	// the top level: "math" for a module, "math:sqrt" for a name in it.
+	Imports map[string]string
 	// Definitions is true if the script only imports modules and defines
 	// functions and classes. Such a script can be put in front of others,
 	// as functions are not kept in Result.Vars.
@@ -43,6 +46,32 @@ func Names(name, src string) (ScriptNames, error) {
 	if n := len(m.Body); n > 0 {
 		if x, ok := m.Body[n-1].(*syntax.ExprStmt); ok {
 			out.Line, out.Col = int(x.Pos.Line), int(x.Pos.Col)
+		}
+	}
+	out.Imports = map[string]string{}
+	for _, s := range m.Body {
+		switch s := s.(type) {
+		case *syntax.Import:
+			for _, a := range s.Names {
+				if a.As != "" {
+					out.Imports[a.As] = a.Name
+				} else {
+					first, _, _ := strings.Cut(a.Name, ".")
+					out.Imports[first] = first
+				}
+			}
+		case *syntax.ImportFrom:
+			for _, a := range s.Names {
+				if a.Name == "*" {
+					for _, n := range vm.ModuleNames(s.Module) {
+						out.Imports[n] = s.Module + ":" + n
+					}
+				} else if a.As != "" {
+					out.Imports[a.As] = s.Module + ":" + a.Name
+				} else {
+					out.Imports[a.Name] = s.Module + ":" + a.Name
+				}
+			}
 		}
 	}
 	known := map[string]bool{"__name__": true, "__doc__": true, "__file__": true}
