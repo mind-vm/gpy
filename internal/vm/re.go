@@ -3,6 +3,7 @@ package vm
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -14,6 +15,8 @@ type Pattern struct {
 	flags int
 	prog  *reProg
 }
+
+const reInstSize = 160 // including filters
 
 // Match is a match object.
 type Match struct {
@@ -37,7 +40,7 @@ var (
 
 func (*Pattern) class() *Class     { return clsPattern }
 func (*Match) class() *Class       { return clsMatch }
-func (p *Pattern) trace(t *tracer) { t.size += int64(64 * len(p.prog.ins)); t.object(p.src) }
+func (p *Pattern) trace(t *tracer) { t.size += int64(reInstSize * len(p.prog.ins)); t.object(p.src) }
 func (m *Match) trace(t *tracer)   { t.size += int64(8 * len(m.caps)); t.object(m.p); t.object(m.s) }
 
 func (p *Pattern) repr(vm *VM) (string, error) {
@@ -117,7 +120,7 @@ func (vm *VM) reCompile(v Value, flags int) (*Pattern, error) {
 		return nil, e
 	}
 	vm.work(len(prog.ins))
-	vm.charge(int64(200 + 64*len(prog.ins)))
+	vm.charge(int64(200 + reInstSize*len(prog.ins)))
 	if fl&reA == 0 {
 		fl |= reU
 	}
@@ -148,11 +151,11 @@ func (vm *VM) subject(v Value) (*Str, error) {
 }
 
 func (vm *VM) reMatch(p *Pattern, s *Str, pos, end int, mode reMode) (Value, error) {
-	caps, last, err := vm.reFind(p, s.s, pos, end, mode, -1)
-	if err != nil || caps == nil {
+	m := vm.newMatcher(p, s.s, end)
+	if ok, err := m.find(p.prog, pos, mode, -1); err != nil || !ok {
 		return None, err
 	}
-	return vm.newMatch(p, s, caps, last, pos, end), nil
+	return vm.newMatch(p, s, m.caps, m.last, pos, end), nil
 }
 
 func (vm *VM) newMatch(p *Pattern, s *Str, caps []int, last, pos, end int) Value {
@@ -160,15 +163,17 @@ func (vm *VM) newMatch(p *Pattern, s *Str, caps []int, last, pos, end int) Value
 	return obj(&Match{p: p, s: s, caps: caps, last: last, pos: pos, end: end})
 }
 
-// reEach calls f for all non-overlapping matches.
+// reEach calls f for all non-overlapping matches. caps is only valid during
+// the call.
 func (vm *VM) reEach(p *Pattern, s *Str, pos, end int, f func(caps []int, last int) error) error {
 	skip := -1
+	m := vm.newMatcher(p, s.s, end)
+	caps := m.caps
 	for pos <= end {
-		caps, last, err := vm.reFind(p, s.s, pos, end, modeSearch, skip)
-		if err != nil || caps == nil {
+		if ok, err := m.find(p.prog, pos, modeSearch, skip); err != nil || !ok {
 			return err
 		}
-		if err := f(caps, last); err != nil {
+		if err := f(caps, m.last); err != nil {
 			return noBreak(err)
 		}
 		pos, skip = caps[1], -1
@@ -354,7 +359,7 @@ func (vm *VM) reSub(p *Pattern, repl Value, s *Str, count int) (Value, int, erro
 		prev = caps[1]
 		n++
 		if fn {
-			v, err := vm.callArgs(repl, vm.newMatch(p, s, caps, last, 0, len(s.s)))
+			v, err := vm.callArgs(repl, vm.newMatch(p, s, slices.Clone(caps), last, 0, len(s.s)))
 			if err != nil {
 				return err
 			}
@@ -474,19 +479,20 @@ func init() {
 				return None, err
 			}
 			pos, skip := lo, -1
+			m := vm.newMatcher(p, s.s, hi)
 			return vm.funcIter(clsIterator, []Value{obj(p), obj(s)}, func(vm *VM) (Value, bool, error) {
 				if pos > hi {
 					return Value{}, false, nil
 				}
-				caps, last, err := vm.reFind(p, s.s, pos, hi, modeSearch, skip)
-				if err != nil || caps == nil {
+				if ok, err := m.find(p.prog, pos, modeSearch, skip); err != nil || !ok {
 					return Value{}, false, err
 				}
+				caps := slices.Clone(m.caps)
 				pos, skip = caps[1], -1
 				if caps[0] == caps[1] {
 					skip = pos
 				}
-				return vm.newMatch(p, s, caps, last, lo, hi), true, nil
+				return vm.newMatch(p, s, caps, m.last, lo, hi), true, nil
 			}), nil
 		},
 		"split": func(vm *VM, p *Pattern, a []Value, kw KW) (Value, error) {

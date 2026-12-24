@@ -16,8 +16,8 @@ import (
 )
 
 // outOfScope matches Monty test files for features gpy leaves out on
-// purpose: async, files, complex, decimal and Monty's own internals.
-var outOfScope = regexp.MustCompile(`^(refcount|gc|async|asyncio|complex|decimal|pathlib|open|io|os|pydantic|csv|tomllib|unicodedata|annotationlib|hashlib|binascii|base64|fs|mount|file|ext_call|ext|host|bytearray|ast|heap|errno|repl|monty|lazy|exec|eval|class__metaclass|sleep|prelude|import__lazy|import__relative|import__monty)`)
+// purpose: async, files, complex and Monty's own internals.
+var outOfScope = regexp.MustCompile(`^(refcount|gc|async|asyncio|complex|pathlib|open|io|os|pydantic|csv__files|tomllib|unicodedata|annotationlib|hashlib|binascii|base64|fs|mount|file|ext_call|ext|host|bytearray|ast|heap|errno|repl|monty|lazy|exec|eval|class__metaclass|sleep|prelude|import__lazy|import__relative|import__monty)`)
 
 // TestMontyCorpus measures compatibility with the test cases of Monty
 // (github.com/pydantic/monty, crates/monty/test_cases, MIT license).
@@ -38,7 +38,7 @@ func TestMontyCorpus(t *testing.T) {
 		name := filepath.Base(f)
 		b, _ := os.ReadFile(f)
 		src := string(b)
-		if outOfScope.MatchString(name) || regexp.MustCompile(`(?m)^\s*(async def|import (asyncio|decimal|pathlib|io|os|csv)\b|from (asyncio|decimal|pathlib|io|os|csv|pydantic)\b)`).MatchString(src) {
+		if outOfScope.MatchString(name) || regexp.MustCompile(`(?m)^\s*(async def|import (asyncio|pathlib|os)\b|from (asyncio|pathlib|os|pydantic)\b)`).MatchString(src) {
 			skipped++
 			continue
 		}

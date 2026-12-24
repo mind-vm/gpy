@@ -97,6 +97,20 @@ func typeName(v Value) string {
 	return v.ref.class().name
 }
 
+// operandName is the type name in errors about operators. CPython shows the
+// module of types that are written in C and not built in.
+func operandName(v Value) string {
+	if v.ref != nil {
+		switch c := v.ref.class(); c.module {
+		case "decimal", "datetime", "collections":
+			if !c.user {
+				return c.module + "." + c.name
+			}
+		}
+	}
+	return typeName(v)
+}
+
 // def registers methods on a builtin class.
 func def(c *Class, ms map[string]NativeFn) {
 	names := make([]string, 0, len(ms))
@@ -492,6 +506,11 @@ type attrHolder interface {
 	attr(vm *VM, n string) (Value, bool, error)
 }
 
+// attrSetter is implemented by native objects with writable attributes.
+type attrSetter interface {
+	setAttr(vm *VM, n string, v Value) error
+}
+
 func orNone(v Value) Value {
 	if v.ref == nil {
 		return None
@@ -791,6 +810,8 @@ func (vm *VM) setAttrPlain(v Value, n string, x Value) error {
 		}
 		vm.setSlot(o, n, x)
 		return nil
+	case attrSetter:
+		return o.setAttr(vm, n, x)
 	case *Class:
 		if !o.user {
 			return vm.raise(excTypeError, "cannot set '%s' attribute of immutable type '%s'", n, o.name)
@@ -1076,7 +1097,7 @@ func (vm *VM) newClass(desc *Tuple, bases, kwv []Value, module string, body *fco
 		if !b.user && !b.exc && b.enum == nil {
 			switch b {
 			case clsObject, clsABC, clsGeneric, clsProtocol:
-			case clsDict, clsList, clsSet, clsFrozenSet, clsTuple, clsStr, clsInt, clsFloat, clsBytes, clsDeque, clsDefaultDict, clsCounter, clsOrderedDict:
+			case clsDict, clsList, clsSet, clsFrozenSet, clsTuple, clsStr, clsInt, clsFloat, clsBytes, clsDeque, clsDefaultDict, clsCounter, clsOrderedDict, clsDecimal:
 				native = b
 			default:
 				return nil, vm.raise(excTypeError, "subclassing '%s' is not supported", b.name)

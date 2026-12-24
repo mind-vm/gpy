@@ -407,6 +407,9 @@ Eine `.gpyc`-Datei enthält Bytecode, alle lokalen Module, die gpy-Version und e
 3. **Pool im Prozess (umgesetzt):** Zulassung, Quoten, Messwerte, Sitzungen
 4. **Worker-Prozesse (umgesetzt, Sicherheitsprüfung offen):** Protokoll, Härtung, Angriffstests. **Erst nach vollständigem Abschluss für fremden Code mehrerer Mandanten freigeben.**
 5. **Ausbau:** Journal für Freigaben, weitere Module nach Bedarf
+6. **Eigene Bibliothek für Agenten (Idee):** ein getrenntes Modul, zum Beispiel `import gpy`, mit wenigen, typisierten Funktionen: Datensätze gruppieren und als Markdown-Tabelle ausgeben, JSON gegen ein Schema prüfen, HTML zu Text, unscharfe Suche, Kürzen auf ein Token-Budget. Die Standardmodule verhalten sich weiter wie in CPython, weil Sprachmodelle sie so kennen. Die Beschreibung des Moduls muss in den Prompt passen. HTTP, Dateien und Datenbanken bleiben Host-Funktionen. Aufgenommen wird nur, was in Versuchen mit echten Agenten hilft.
+
+   **Verbindung zu thinking-core:** Dort sind Erweiterungen Packs: Name, Beschreibung, Prompt-Text und Go-Funktionen, die alle durch eine gemeinsame Rechteprüfung laufen (`FuncSpec` mit `Class`, `Policy`, `Simulate`). Skills sind Module mit Dokumentation. Beides lässt sich auf gpy abbilden: Funktionen werden zu `Host.ModuleFunc` mit Python-Signatur, Skills zu lokalen `.py`-Modulen mit Docstring. gpy brächte die Limits pro Lauf mit, die goja dort laut ADR-0007 fehlen. Hindernis: Packs hängen heute direkt an goja (`Call.Runtime()`, `Install(*Sandbox)`), ihre Prompts sind TypeScript. Vorschlag: zuerst ein Adapter für die Packs, die nur `Funcs` mit einfachen Daten nutzen, dann mit den vorhandenen Benchmarks prüfen, ob Modelle mit Python besser arbeiten.
 
 Das größte Risiko war die Speichermessung. Ein Test vergleicht sie für 31 Objektarten mit dem echten Go-Heap. Der echte Verbrauch darf die Schätzung dabei höchstens um 20 % übersteigen.
 

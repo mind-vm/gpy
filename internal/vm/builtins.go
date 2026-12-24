@@ -176,6 +176,8 @@ func (vm *VM) toInt(v Value) (Value, error) {
 		}
 		b, _ := big.NewFloat(f).Int(nil)
 		return vm.bigInt(b), nil
+	case *Decimal:
+		return vm.decToInt(o, rndDown)
 	case *Instance:
 		for _, n := range []string{"__int__", "__index__", "__trunc__"} {
 			if f, ok := vm.lookup(o.cls, n); ok {
@@ -271,6 +273,10 @@ func (vm *VM) toFloatValue(v Value) (Value, error) {
 	}
 	if ok {
 		return Float(f), nil
+	}
+	if d, is := v.ref.(*Decimal); is {
+		f, err := vm.decToFloat(d)
+		return Float(f), err
 	}
 	if o, is := v.ref.(*Instance); is {
 		for _, n := range []string{"__float__", "__index__"} {
@@ -981,10 +987,12 @@ func (vm *VM) print(a []Value, kw KW) error {
 		}
 		if _, ok := p[2].ref.(*stream); !ok {
 			var b strings.Builder
-			old, trunc, n := vm.opt.Stdout, vm.truncated, vm.outBytes
+			// Only the script's own output is limited.
+			old, trunc, n, limit := vm.opt.Stdout, vm.truncated, vm.outBytes, vm.lim.Output
+			vm.lim.Output = 0
 			vm.opt.Stdout = func(s string) { b.WriteString(s) }
 			err := vm.print(a, KW{[]string{"sep", "end"}, []Value{orNone(p[0]), orNone(p[1])}})
-			vm.opt.Stdout, vm.truncated, vm.outBytes = old, trunc, n
+			vm.opt.Stdout, vm.truncated, vm.outBytes, vm.lim.Output = old, trunc, n, limit
 			if err != nil {
 				return err
 			}
@@ -1047,6 +1055,9 @@ func (vm *VM) round(x Value, nd Value) (Value, error) {
 			}
 			return vm.callArgs(f, x)
 		}
+	}
+	if d, ok := x.ref.(*Decimal); ok {
+		return vm.decRoundTo(d, nd)
 	}
 	if _, ok := x.ref.(*floatTag); ok {
 		f := x.f()
@@ -1246,6 +1257,8 @@ func init() {
 				if f, ok := vm.lookup(o.cls, "__abs__"); ok {
 					return vm.callArgs(f, v)
 				}
+			case *Decimal:
+				return vm.decRun(nil, func(s *decState) (*Decimal, error) { return s.abs(o) })
 			case interface{ abs(vm *VM) Value }:
 				return o.abs(vm), nil
 			}
@@ -1293,6 +1306,11 @@ func init() {
 				if f, ok := vm.lookup(o.cls, "__divmod__"); ok {
 					return vm.callArgs(f, p[0], p[1])
 				}
+			}
+			_, ad := p[0].ref.(*Decimal)
+			_, bd := p[1].ref.(*Decimal)
+			if x, y := asDecimal(p[0]), asDecimal(p[1]); (ad || bd) && x != nil && y != nil {
+				return vm.decDivmod(vm.decContext(), x, y)
 			}
 			q, err := vm.binary(syntax.FloorDiv, p[0], p[1])
 			if err != nil {
@@ -1543,6 +1561,9 @@ func init() {
 
 func (vm *VM) powMod(b, e, m Value) (Value, error) {
 	if !isIntLike(b) || !isIntLike(e) || !isIntLike(m) {
+		if x, y, z := asDecimal(b), asDecimal(e), asDecimal(m); x != nil && y != nil && z != nil {
+			return vm.decRun(nil, func(s *decState) (*Decimal, error) { return s.powMod(x, y, z) })
+		}
 		return None, vm.raise(excTypeError, "pow() 3rd argument not allowed unless all arguments are integers")
 	}
 	x, y, z := asBig(b), asBig(e), asBig(m)

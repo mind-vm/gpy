@@ -213,7 +213,7 @@ func (vm *VM) binary(op syntax.Op, a, b Value) (Value, error) {
 		if op == syntax.Pow {
 			sym = "** or pow()"
 		}
-		return None, vm.raise(excTypeError, "unsupported operand type(s) for %s: '%s' and '%s'", sym, typeName(a), typeName(b))
+		return None, vm.raise(excTypeError, "unsupported operand type(s) for %s: '%s' and '%s'", sym, operandName(a), operandName(b))
 	}
 	return v, nil
 }
@@ -775,6 +775,10 @@ func (vm *VM) unary(op syntax.Op, a Value) (Value, error) {
 		if o.cls == clsCounter && op != syntax.Invert {
 			return vm.counterOp(map[syntax.Op]syntax.Op{syntax.Neg: syntax.Sub, syntax.UPos: syntax.Add}[op], vm.newCounter(), o)
 		}
+	case *Decimal:
+		if op != syntax.Invert {
+			return vm.decUnary(op, o)
+		}
 	case interface {
 		negate(vm *VM, op syntax.Op) (Value, bool)
 	}:
@@ -782,7 +786,7 @@ func (vm *VM) unary(op syntax.Op, a Value) (Value, error) {
 			return v, nil
 		}
 	}
-	return None, vm.raise(excTypeError, "bad operand type for unary %s: '%s'", op, typeName(a))
+	return None, vm.raise(excTypeError, "bad operand type for unary %s: '%s'", op, operandName(a))
 }
 
 // ---- comparison ----
@@ -920,11 +924,18 @@ func (vm *VM) eq(a, b Value) (bool, error) {
 		if c, ok := x.compareTo(vm, b); ok {
 			return c == 0, nil
 		}
+	case *Decimal:
+		if _, ok := b.ref.(*Instance); !ok {
+			return vm.eqDecimal(a, b)
+		}
 	case *Instance:
 		return vm.eqInstance(a, b)
 	}
-	if _, ok := b.ref.(*Instance); ok {
+	switch b.ref.(type) {
+	case *Instance:
 		return vm.eqInstance(b, a)
+	case *Decimal:
+		return vm.eqDecimal(a, b)
 	}
 	return false, nil
 }
@@ -1118,7 +1129,7 @@ func (vm *VM) compare(op syntax.Op, a, b Value) (Value, error) {
 		if op == syntax.Eq || op == syntax.Ne {
 			return Bool(same(a, b) == (op == syntax.Eq)), nil
 		}
-		return None, vm.raise(excTypeError, "'%s' not supported between instances of '%s' and '%s'", op, typeName(a), typeName(b))
+		return None, vm.raise(excTypeError, "'%s' not supported between instances of '%s' and '%s'", op, operandName(a), operandName(b))
 	}
 	return v, nil
 }
@@ -1144,6 +1155,11 @@ func (vm *VM) compareNI(op syntax.Op, a, b Value) (Value, error) {
 	_, bi := b.ref.(*Instance)
 	if ai || bi {
 		return vm.richInstance(op, a, b)
+	}
+	_, ad := a.ref.(*Decimal)
+	_, bd := b.ref.(*Decimal)
+	if ad || bd {
+		return vm.decCompare(op, a, b)
 	}
 	if op == syntax.Eq || op == syntax.Ne {
 		ok, err := vm.eq(a, b)

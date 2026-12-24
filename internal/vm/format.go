@@ -1119,7 +1119,8 @@ func (vm *VM) percent(s string, arg Value) (Value, error) {
 			out, err = vm.formatStr(out, f)
 		case 'd', 'i', 'u', 'x', 'X', 'o':
 			x := unwrapEnum(v)
-			if _, ok := x.ref.(*floatTag); ok && c != 'x' && c != 'X' && c != 'o' {
+			_, isDec := x.ref.(*Decimal)
+			if _, ok := x.ref.(*floatTag); (ok || isDec) && c != 'x' && c != 'X' && c != 'o' {
 				if x, err = vm.toInt(x); err != nil {
 					return None, err
 				}
@@ -1150,12 +1151,9 @@ func (vm *VM) percent(s string, arg Value) (Value, error) {
 				out, err = vm.formatInt(asBig(x), f)
 			}
 		case 'e', 'E', 'f', 'F', 'g', 'G':
-			x, ok, e := vm.toFloat(unwrapEnum(v))
+			x, e := vm.floatArg(unwrapEnum(v))
 			if e != nil {
 				return None, e
-			}
-			if !ok {
-				return None, vm.raise(excTypeError, "must be real number, not %s", typeName(v))
 			}
 			f.typ = c
 			if f.zero && f.align != '<' {

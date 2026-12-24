@@ -1,0 +1,14 @@
+2.5 M 2.50 EUR True True Decimal('2.5') 6
+{'a': Decimal('1.10')}
+Object of type Decimal is not JSON serializable
+TypeError unsupported operand type(s) for +: 'decimal.Decimal' and 'float' Exception False
+TypeError '<' not supported between instances of 'decimal.Decimal' and 'str' Exception False
+TypeError unsupported operand type(s) for +: 'datetime.date' and 'int' Exception False
+InvalidOperation [<class 'decimal.ConversionSyntax'>] DecimalException True
+DivisionByZero [<class 'decimal.DivisionByZero'>] DecimalException True
+TypeError conversion from NoneType to Decimal is not supported Exception False
+[Decimal('1.0')] True 3
+inexact ([<class 'decimal.Inexact'>],)
+Context(prec=28, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999, capitals=1, clamp=0, flags=[InvalidOperation, DivisionByZero, Inexact, Rounded], traps=[InvalidOperation, DivisionByZero, Overflow]) 3.30 2.68    1,234,567.89|25.6%
+[Decimal('-1'), 1, Decimal('2')] 2 True a 1.50 1.55 7
+DecimalTuple(sign=0, digits=(1, 1), exponent=-1) 0.1000000000000000055511151231257827021181583404541015625 0.5 0.1 -7 0 1.20 1 (Decimal('3'), Decimal('1'))

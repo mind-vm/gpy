@@ -119,13 +119,15 @@ pool, err := gpy.NewPool(gpy.PoolConfig{
 
 Unterstützt werden Funktionen, Closures, Klassen mit Mehrfachvererbung, Generatoren, Comprehensions, `match`, `with`, Dekoratoren, f-Strings und lokale Module. Eigene Klassen können von `dict`, `list`, `str`, `int` und anderen eingebauten Typen erben. `typing.Protocol` und die Protokolle über Methoden wie `__iter__` oder `__len__` funktionieren wie in CPython.
 
-Module: `abc`, `base64`, `bisect`, `collections`, `copy`, `dataclasses`, `datetime`, `enum`, `functools`, `hashlib`, `heapq`, `html`, `itertools`, `json`, `math`, `operator`, `random`, `re`, `statistics`, `string`, `sys` (Auszug), `textwrap`, `time`, `types`, `typing`, `zoneinfo`
+Module: `abc`, `base64`, `bisect`, `collections`, `copy`, `csv`, `dataclasses`, `datetime`, `decimal`, `enum`, `functools`, `hashlib`, `heapq`, `html`, `io` (nur `StringIO`), `itertools`, `json`, `math`, `operator`, `random`, `re`, `statistics`, `string`, `sys` (Auszug), `textwrap`, `time`, `types`, `typing`, `zoneinfo`
 
 **Bewusst nicht enthalten:** `async`/`await`, Dateien, `eval`/`exec`, Threads, PyPI-Pakete
 
 **Wichtige Abweichungen von CPython**
 
-- Es fehlen `decimal`, `fractions`, `uuid`, `csv`, komplexe Zahlen, `bytearray`, Metaklassen und reguläre Ausdrücke auf Bytes.
+- Es fehlen `fractions`, `uuid`, `random.Random`, komplexe Zahlen, `bytearray`, Metaklassen und reguläre Ausdrücke auf Bytes.
+- `decimal` verhält sich wie in CPython, auch bei Rundung und Signalen. Ausnahmen sind seltene Fälle von `**` mit extremem Unterlauf. Werte vom Typ `Decimal` kommen in der Anwendung als Text an, damit keine Stelle verloren geht.
+- `csv.Sniffer` arbeitet einfacher als in CPython.
 - `random` liefert bei gleichem Startwert andere Zahlen als CPython.
 - Mengen behalten die Reihenfolge des Einfügens.
 - Ganzzahlen sind auf rund eine Million Bit begrenzt.

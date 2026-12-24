@@ -42,7 +42,7 @@ const (
 	rLook   // lookaround or atomic group
 	rBackref
 	rMark  // remember position in register x
-	rCheck // fail if no progress since mark x
+	rCheck // leave the loop to y if no progress since mark x
 	rCond  // jump to x if group y did not match
 	rMatch
 )
@@ -57,7 +57,36 @@ type reInst struct {
 	ascii bool
 	set   *reSet
 	sub   *reProg
-	back  int // lookbehind width, -1 for lookahead, -2 for atomic
+	back  int      // lookbehind width, -1 for lookahead, -2 for atomic
+	mask  asciiSet // characters matched by a single character item
+	// Filters by the next character, nil if anything may follow: for the
+	// branches of a split, and for what comes after a repeat.
+	fx, fy *reFirst
+}
+
+// asciiSet is a set of characters below 128.
+type asciiSet [2]uint64
+
+func (a *asciiSet) has(c byte) bool { return a[c>>6&1]>>(c&63)&1 != 0 }
+func (a *asciiSet) add(c byte)      { a[c>>6&1] |= 1 << (c & 63) }
+
+// reFirst is the set of characters that can start a match.
+type reFirst struct {
+	asciiSet
+	other bool // characters from 128
+}
+
+func (f *reFirst) allows(s string, pos, end int) bool {
+	if f == nil {
+		return true
+	}
+	if pos >= end {
+		return false
+	}
+	if c := s[pos]; c < 128 {
+		return f.has(c)
+	}
+	return f.other
 }
 
 type reSet struct {
@@ -72,6 +101,117 @@ type reProg struct {
 	names  map[string]int
 	order  []string
 	prefix string // literal every match starts with
+	first  *reFirst
+	start  bool    // can only match at the start of the text
+	run    *reInst // see runItem
+}
+
+// firstOf returns the characters with which a match continuing at pc can
+// start, or nil if unknown or if more than limit instructions would have to
+// be examined.
+func (p *reProg) firstOf(pc, limit int) *reFirst {
+	f := &reFirst{}
+	seen := map[int]bool{}
+	var walk func(pc int) bool
+	walk = func(pc int) bool {
+		for {
+			if seen[pc] {
+				return true
+			}
+			if len(seen) == limit {
+				return false
+			}
+			seen[pc] = true
+			in := &p.ins[pc]
+			switch in.op {
+			case rChar, rAny, rAll, rSet:
+				f.addItem(in)
+				return true
+			case rRepeat:
+				f.addItem(&in.sub.ins[0])
+				if in.x > 0 {
+					return true
+				}
+				pc++
+			case rSplit, rCond:
+				other := in.y
+				if in.op == rCond {
+					other = pc + 1
+				}
+				if !walk(in.x) {
+					return false
+				}
+				pc = other
+			case rJmp:
+				pc = in.x
+			case rLook:
+				if in.back == -2 {
+					return false
+				}
+				pc++
+			case rBackref, rMatch:
+				return false
+			case rCheck:
+				if !walk(in.y) {
+					return false
+				}
+				pc++
+			default: // zero width
+				pc++
+			}
+		}
+	}
+	if !walk(pc) {
+		return nil
+	}
+	return f
+}
+
+func (f *reFirst) addItem(in *reInst) {
+	f.asciiSet[0] |= in.mask[0]
+	f.asciiSet[1] |= in.mask[1]
+	f.other = f.other || in.op != rChar || in.r >= 128 || in.fold
+}
+
+// optimize adds the filters to a finished program.
+func (p *reProg) optimize() {
+	for i := range p.ins {
+		switch in := &p.ins[i]; in.op {
+		case rSplit:
+			in.fx, in.fy = p.firstOf(in.x, 16), p.firstOf(in.y, 16)
+		case rRepeat:
+			in.fx = p.firstOf(i+1, 16)
+		}
+	}
+}
+
+// runItem returns the item of a leading unbounded repeat such as \w+. If a
+// search fails at the start of a run of such characters, it also fails at
+// all other positions of the run: they offer nothing but a subset of the
+// same continuations. That only holds if nothing depends on where a group
+// started.
+func (p *reProg) runItem() *reInst {
+	if p.dependsOnGroups() {
+		return nil
+	}
+	i := 0
+	for p.ins[i].op == rSave {
+		i++
+	}
+	if in := &p.ins[i]; in.op == rRepeat && in.x <= 1 && in.y < 0 {
+		return &in.sub.ins[0]
+	}
+	return nil
+}
+
+func (p *reProg) dependsOnGroups() bool {
+	for i := range p.ins {
+		in := &p.ins[i]
+		if in.op == rBackref || in.op == rCond || in.op == rLook && in.sub.dependsOnGroups() {
+			return true
+		}
+	}
+	return false
 }
 
 // subPrefix marks the program of a lookaround or atomic group.
@@ -126,6 +266,15 @@ func compileRe(src string, flags int) (p *reProg, outFlags int, err error) {
 			b.WriteRune(in.r)
 		}
 		ps.p.prefix = b.String()
+	}
+	ps.p.optimize()
+	ps.p.first = ps.p.firstOf(0, maxReInst)
+	ps.p.run = ps.p.runItem()
+	for _, in := range ps.p.ins {
+		if in.op != rSave {
+			ps.p.start = in.op == rBOS
+			break
+		}
 	}
 	return ps.p, ps.flags, nil
 }
@@ -283,6 +432,19 @@ func (p *reParser) quant(a *reNode, st int) *reNode {
 func (p *reParser) inst(in reInst) *reNode {
 	in.fold = p.flags&reI != 0
 	in.ascii = p.flags&reA != 0
+	if in.op <= rSet {
+		if in.op == rChar && !in.fold {
+			if in.r < 128 {
+				in.mask.add(byte(in.r))
+			}
+		} else {
+			for c := range byte(128) {
+				if in.slowMatch(rune(c)) {
+					in.mask.add(c)
+				}
+			}
+		}
+	}
 	return &reNode{kind: nInst, in: in}
 }
 
@@ -740,8 +902,9 @@ func (p *reParser) emitNode(n *reNode) {
 			sp := split()
 			p.emit(reInst{op: rMark, x: reg})
 			p.emitNode(s)
-			p.emit(reInst{op: rCheck, x: reg})
+			check := p.emit(reInst{op: rCheck, x: reg})
 			p.emit(reInst{op: rJmp, x: sp})
+			p.p.ins[check].y = len(p.p.ins)
 			set(sp, sp+1, len(p.p.ins))
 			return
 		}
@@ -762,6 +925,7 @@ func (p *reParser) subProg(n *reNode) *reProg {
 	p.emitNode(n)
 	p.emit(reInst{op: rMatch})
 	sub := &reProg{ins: p.p.ins, prefix: subPrefix}
+	sub.optimize()
 	p.p.ins = old
 	if len(old)+len(sub.ins) > maxReInst {
 		p.fail("pattern too large", 0)
@@ -845,9 +1009,16 @@ func (s *reSet) has(r rune, ascii bool) bool {
 }
 
 func (in *reInst) matches(r rune) bool {
+	if r < 128 {
+		return in.mask.has(byte(r))
+	}
+	return in.slowMatch(r)
+}
+
+func (in *reInst) slowMatch(r rune) bool {
 	switch in.op {
 	case rChar:
-		return r == in.r || in.fold && unicode.ToLower(r) == unicode.ToLower(in.r)
+		return r == in.r || in.fold && in.lower(r) == in.lower(in.r)
 	case rAny:
 		return r != '\n'
 	case rAll:
@@ -855,9 +1026,16 @@ func (in *reInst) matches(r rune) bool {
 	}
 	ok := in.set.has(r, in.ascii)
 	if !ok && in.fold {
-		ok = in.set.has(unicode.ToLower(r), in.ascii) || in.set.has(unicode.ToUpper(r), in.ascii)
+		ok = in.set.has(in.lower(r), in.ascii) || (r < 128 || !in.ascii) && in.set.has(unicode.ToUpper(r), in.ascii)
 	}
 	return ok != in.neg
+}
+
+func (in *reInst) lower(r rune) rune {
+	if in.ascii && r >= 128 {
+		return r
+	}
+	return unicode.ToLower(r)
 }
 
 type reEntry struct {
@@ -876,6 +1054,8 @@ type matcher struct {
 	caps []int
 	regs []int
 	last int
+	// stack holds the open alternatives; it is kept between matches.
+	stack []reEntry
 	// notEmpty rejects an empty match of the whole pattern at this offset.
 	notEmpty int
 }
@@ -902,16 +1082,16 @@ func (m *matcher) before(i int) rune {
 
 // run matches p at pos and returns the end position, or -1.
 func (m *matcher) run(p *reProg, pos int, full bool) (int, error) {
-	var stack []reEntry
-	charged := 0
+	stack := m.stack
+	base := len(stack)
+	defer func() { m.stack = stack[:base] }()
 	push := func(e reEntry) error {
 		if len(stack) == cap(stack) && len(stack) >= 1024 {
-			n := len(stack) * 48
-			if err := m.vm.reserve(int64(2 * n)); err != nil {
+			n := int64(2 * len(stack) * 48)
+			if err := m.vm.reserve(n); err != nil {
 				return err
 			}
-			m.vm.charge(int64(n - charged))
-			charged = n
+			m.vm.charge(n / 2)
 		}
 		stack = append(stack, e)
 		return nil
@@ -931,6 +1111,14 @@ func (m *matcher) run(p *reProg, pos int, full bool) (int, error) {
 				pc++
 			}
 		case rSplit:
+			if !in.fx.allows(m.s, pos, m.end) {
+				pc = in.y
+				break
+			}
+			if !in.fy.allows(m.s, pos, m.end) {
+				pc = in.x
+				break
+			}
 			if err := push(reEntry{pc: int32(in.y), pos: pos}); err != nil {
 				return -1, err
 			}
@@ -988,8 +1176,9 @@ func (m *matcher) run(p *reProg, pos int, full bool) (int, error) {
 			m.regs[in.x] = pos
 			pc++
 		case rCheck:
-			ok = m.regs[in.x] != pos
-			pc++
+			if pc++; m.regs[in.x] == pos {
+				pc = in.y
+			}
 		case rCond:
 			if m.caps[2*in.y+1] < 0 {
 				pc = in.x
@@ -1015,6 +1204,19 @@ func (m *matcher) run(p *reProg, pos int, full bool) (int, error) {
 			if in.greed {
 				lo := pos
 				for in.y < 0 || n < in.y {
+					if pos < m.end && m.s[pos] < 128 {
+						if !item.mask.has(m.s[pos]) {
+							break
+						}
+						pos++
+						n++
+						if n&1023 == 0 {
+							if err := m.vm.workCheck(128); err != nil {
+								return -1, err
+							}
+						}
+						continue
+					}
 					r, w := m.at(pos)
 					if w == 0 || !item.matches(r) {
 						break
@@ -1056,10 +1258,13 @@ func (m *matcher) run(p *reProg, pos int, full bool) (int, error) {
 				}
 			}
 			e := -1
-			saved := append([]int(nil), m.caps...)
+			saved, last := append([]int(nil), m.caps...), m.last
 			if at >= 0 {
 				var err error
-				if e, err = m.run(in.sub, at, false); err != nil {
+				m.stack = stack
+				e, err = m.run(in.sub, at, false)
+				stack = m.stack
+				if err != nil {
 					return -1, err
 				}
 				if in.back >= 0 && e >= 0 && e != pos {
@@ -1069,10 +1274,11 @@ func (m *matcher) run(p *reProg, pos int, full bool) (int, error) {
 			ok = (e >= 0) != in.neg
 			if !ok || in.neg {
 				copy(m.caps, saved)
+				m.last = last
 			} else {
 				for i := range saved {
 					if saved[i] != m.caps[i] {
-						if err := push(reEntry{pc: -1, reg: int32(i), pos: saved[i], lo: m.last}); err != nil {
+						if err := push(reEntry{pc: -1, reg: int32(i), pos: saved[i], lo: last}); err != nil {
 							return -1, err
 						}
 					}
@@ -1095,7 +1301,7 @@ func (m *matcher) run(p *reProg, pos int, full bool) (int, error) {
 		// backtrack
 		for {
 			n := len(stack) - 1
-			if n < 0 {
+			if n < base {
 				return -1, nil
 			}
 			e := &stack[n]
@@ -1111,14 +1317,26 @@ func (m *matcher) run(p *reProg, pos int, full bool) (int, error) {
 			}
 			switch e.kind {
 			case 1: // give one character back
-				_, w := utf8.DecodeLastRuneInString(m.s[:e.pos])
-				if m.s[e.pos-1] < 128 {
-					w = 1
+				next := p.ins[e.pc-1].fx
+				at, found := e.pos, false
+				for !found && at > e.lo {
+					w := 1
+					if m.s[at-1] >= 128 {
+						_, w = utf8.DecodeLastRuneInString(m.s[:at])
+					}
+					at -= w
+					found = next.allows(m.s, at, m.end)
 				}
-				e.pos -= w
-				pos, pc = e.pos, int(e.pc)
-				if e.pos <= e.lo {
+				if err := m.vm.workCheck((e.pos - at) / 8); err != nil {
+					return -1, err
+				}
+				e.pos = at
+				pos, pc = at, int(e.pc)
+				if at <= e.lo {
 					stack = stack[:n]
+				}
+				if !found {
+					continue
 				}
 			case 2: // take one more character
 				in := &p.ins[e.pc]
@@ -1151,19 +1369,38 @@ const (
 	modeFull
 )
 
-// find looks for a match starting at or after pos. notEmptyAt excludes an
-// empty match at that position.
-func (vm *VM) reFind(p *Pattern, s string, pos, end int, mode reMode, notEmptyAt int) ([]int, int, error) {
-	m := &matcher{vm: vm, s: s, end: end, caps: make([]int, 2*(p.prog.ngroup+1)), regs: make([]int, p.prog.nreg), notEmpty: -1}
+func (vm *VM) newMatcher(p *Pattern, s string, end int) *matcher {
+	return &matcher{vm: vm, s: s, end: end, caps: make([]int, 2*(p.prog.ngroup+1)), regs: make([]int, p.prog.nreg)}
+}
+
+// find looks for a match starting at or after pos and leaves it in m.caps.
+// notEmptyAt excludes an empty match at that position.
+func (m *matcher) find(p *reProg, pos int, mode reMode, notEmptyAt int) (bool, error) {
+	vm, s, end := m.vm, m.s, m.end
 	for i := pos; i <= end; {
-		if mode == modeSearch && p.prog.prefix != "" {
-			j := strings.Index(s[i:end], p.prog.prefix)
-			if j < 0 {
-				vm.work((end - i) / 64)
-				return nil, 0, nil
+		if mode == modeSearch {
+			if p.start && i > 0 {
+				return false, nil
 			}
-			vm.work(j / 64)
-			i += j
+			from := i
+			if p.prefix != "" {
+				j := strings.Index(s[i:end], p.prefix)
+				if j < 0 {
+					vm.work((end - i) / 64)
+					return false, nil
+				}
+				i += j
+			} else if p.first != nil {
+				for i < end && !p.first.allows(s, i, end) {
+					i++ // the first byte of other characters is never skipped wrongly
+				}
+				if i == end {
+					return false, vm.workCheck((end - from) / 16)
+				}
+			}
+			if err := vm.workCheck((i - from) / 16); err != nil {
+				return false, err
+			}
 		}
 		for k := range m.caps {
 			m.caps[k] = -1
@@ -1173,19 +1410,32 @@ func (vm *VM) reFind(p *Pattern, s string, pos, end int, mode reMode, notEmptyAt
 		if i == notEmptyAt {
 			m.notEmpty = i
 		}
-		e, err := m.run(p.prog, i, mode == modeFull)
+		e, err := m.run(p, i, mode == modeFull)
 		if err != nil {
-			return nil, 0, err
+			return false, err
 		}
 		if e >= 0 {
 			m.caps[0], m.caps[1] = i, e
-			return m.caps, m.last, nil
+			return true, nil
 		}
 		if mode != modeSearch || i >= end {
 			break
 		}
-		_, w := m.at(i)
-		i += w
+		from := i
+		if p.run != nil {
+			for {
+				r, w := m.at(i)
+				if w == 0 || !p.run.matches(r) {
+					break
+				}
+				i += w
+			}
+			vm.work((i - from) / 8)
+		}
+		if i == from {
+			_, w := m.at(i)
+			i += w
+		}
 	}
-	return nil, 0, nil
+	return false, nil
 }

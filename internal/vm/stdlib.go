@@ -149,6 +149,9 @@ func (vm *VM) floatArg(v Value) (float64, error) {
 	if ok {
 		return f, nil
 	}
+	if d, is := v.ref.(*Decimal); is {
+		return vm.decToFloat(d)
+	}
 	if o, is := v.ref.(*Instance); is {
 		if _, has := vm.lookup(o.cls, "__float__"); has || o.cls.mixin == clsInt {
 			x, err := vm.toFloatValue(v)
@@ -350,6 +353,9 @@ func initMath() {
 				if m, ok := vm.lookup(o.cls, dunder); ok {
 					return vm.callArgs(m, v)
 				}
+			}
+			if d, ok := v.ref.(*Decimal); ok {
+				return vm.decToInt(d, map[string]decRound{"floor": rndFloor, "ceil": rndCeiling, "trunc": rndDown}[name])
 			}
 			x, err := vm.floatArg(v)
 			if err != nil {

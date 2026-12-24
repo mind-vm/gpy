@@ -3,6 +3,7 @@ package vm
 import (
 	"context"
 	"fmt"
+	"math/big"
 	"math/rand/v2"
 	"runtime/debug"
 	"sync"
@@ -110,6 +111,10 @@ type VM struct {
 	maxDepth   int
 	deferred   error // raised by a comparison callback without error result
 	firstClock time.Time
+
+	decCtx      *decContext // current context of the decimal module
+	decLn10     *big.Int    // cached, scaled by 2**decLn10Bits
+	decLn10Bits uint
 }
 
 const (

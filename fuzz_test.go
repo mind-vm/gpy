@@ -23,6 +23,10 @@ func FuzzRun(f *testing.F) {
 		"for i in range(3):\n  try:\n    if i: continue\n    raise ValueError(i)\n  except ValueError as e: print(repr(e))\n  else: print('else')\n  finally: pass",
 		"from datetime import time\ntime.replace()",
 		"str.upper(5)",
+		"from decimal import *\nwith localcontext(prec=5, rounding=ROUND_UP) as c:\n  c.traps[Inexact] = False\n  print(Decimal('1.25') ** 3 / 7, Decimal(2).sqrt().quantize(Decimal('0.1')), Decimal(3).ln(), f'{Decimal(-5):+010,.2f}', c.flags)",
+		"from decimal import Decimal as D\nD('nan').as_tuple(); D('1e5').shift(2).rotate(-1).scaleb(3); divmod(D(7), 2); hash(D('0.5')); pow(D(3), 4, 5); D((1, (1, 2), -1)).next_plus().logb()",
+		"import csv, io\nf = io.StringIO('a,\"b\"\\r\\n1;2')\nr = csv.reader(f, delimiter=';', quoting=4, escapechar='x')\nprint(list(r), r.line_num)\nw = csv.DictWriter(f, ['a']); w.writeheader(); w.writerow({'a': None}); f.seek(1); f.truncate(3); f.getvalue()",
+		"import re\nre.findall(r'(?i)(?:(a+)|b*?)+(?=c)|\\b\\w+(?<!x)|(?P<n>[^a-c\\s]{2,})(?P=n)', 'aab bcc zzzz AC')\nre.split(r'(\\s)|,', 'a, b')",
 	} {
 		f.Add(s)
 	}

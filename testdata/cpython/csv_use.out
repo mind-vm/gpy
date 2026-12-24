@@ -1,0 +1,20 @@
+['name', 'qty', 'price'] 1
+2 {'name': 'Smith, J.', 'qty': '3', 'price': '1.50'}
+3 {'name': 'Müller', 'qty': '', 'price': '2'}
+6 {'name': 'multi\nline', 'qty': '4 "x"', 'price': '5'}
+7 {'name': 'long', 'qty': '1', 'price': '2', None: ['3', '4']}
+5 9
+'b;a\r\n"x;y";1\r\n;\r\n2.5;\r\n'
+dict contains fields not in fieldnames: 'z'
+['excel', 'excel-tab', 'unix'] True
+';' False True [['a', 'b', 'c'], ['1', '2', '3'], ['4', '5', '6']]
+'\t' False True [['a', 'b'], ['1', '2']]
+',' True True [['x', 'y', 'z'], ['1', '2', '3'], ['4', '5', '6']]
+eins
+ 5 zwe ['i\n', 'drei']  0 ['eins\n', 'zwei\n', 'drei']
+2 eiÄÖ
+zwei
+drei 14 4 eiÄÖ
+'a-1\n' False
+True
+I/O operation on closed file

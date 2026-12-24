@@ -109,6 +109,20 @@ var hostileScripts = map[string]struct{ src, want string }{
 	"code object":       {"(lambda: 0).__code__", "AttributeError"},
 	"frames":            {"import sys\nsys._getframe()", "AttributeError"},
 	"builtin class":     {"int.x = 1", "TypeError"},
+	"regex backref":     {"import re\nre.search(r'(a*)*\\1b', 'a'*5000)", limit},
+	"regex alternation": {"import re\nre.fullmatch(r'(a|aa|a?)+b', 'a'*200)", limit},
+	"regex runs":        {"import re\nre.findall(r'\\w+\\s+\\w+@', 'a b '*100000)", ""},
+	"decimal growth":    {"from decimal import *\ngetcontext().prec=10**6\nx=Decimal(3)\nwhile 1: x=x*x", "OverflowError"},
+	"decimal loop":      {"from decimal import *\ngetcontext().prec=20000\nwhile 1: Decimal(3).sqrt()", limit},
+	"decimal ln":        {"from decimal import *\ngetcontext().prec=50000\nwhile 1: Decimal(2).ln()", limit},
+	"decimal expand":    {"from decimal import *\nint(Decimal('1e999999'))", "OverflowError"},
+	"decimal format":    {"from decimal import *\nformat(Decimal(1), '.999999999f')", limit},
+	"decimal text":      {"from decimal import *\nwhile 1: str(Decimal('7'*200000))", limit},
+	"stringio":          {"import io\nf=io.StringIO()\nwhile 1: f.write('a'*1000)", limit},
+	"stringio insert":   {"import io\nf=io.StringIO('a'*10**6)\nwhile 1: f.seek(0); f.write('b')", limit},
+	"csv field":         {"import csv\nlist(csv.reader(['\"'] + ['a'*1000]*1000))", "Error"},
+	"csv rows":          {"import csv, itertools\nlist(csv.reader(itertools.repeat('a,b')))", limit},
+	"csv recursion":     {"import csv\nr=csv.reader([])\nfor i in range(20000): r=csv.reader(r)\nnext(r)", "RecursionError"},
 	"zoneinfo path":     {"from zoneinfo import ZoneInfo\nZoneInfo('../../../../etc/passwd')", "ZoneInfoNotFoundError"},
 }
 
@@ -220,6 +234,9 @@ func TestMemoryEstimate(t *testing.T) {
 		"bytes":      "x.append(b'abc' * 100)",
 		"partials":   "x.append(partial(print, i))",
 		"classes":    "x.append(type('T', (), {'a': 1}))",
+		"decimals":   "x.append(Decimal(i) / 7)",
+		"stringio":   "f = StringIO(); f.write('abc' * 50); x.append(f)",
+		"csv":        "x.append(next(csv.reader(['a,b,c', '1,2,3'])))",
 	} {
 		t.Run(name, func(t *testing.T) {
 			src := `
@@ -227,7 +244,9 @@ from collections import deque, Counter, namedtuple
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
-import re, json
+from decimal import Decimal
+from io import StringIO
+import re, json, csv
 class P:
     def __init__(self, a): self.a = a; self.b = a
 @dataclass
