@@ -2,7 +2,7 @@
 // same loop, model, functions and limits, only the language of the scripts
 // differs. See RULE.md.
 //
-//	go run ./bench/data -models gpt-oss-20b,gemma-4-26b-a4b -reps 2
+//	go run ./bench/data -models glm-5.3-flash -reps 2
 //	go run ./bench/data -show
 package main
 
@@ -32,6 +32,8 @@ type message struct {
 	Content    string     `json:"content"`
 	ToolCalls  []toolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
+	// Some models want their thinking back while they call tools.
+	Reasoning string `json:"reasoning_content,omitempty"`
 }
 type toolCall struct {
 	ID       string `json:"id"`
@@ -107,7 +109,7 @@ type client struct {
 
 const (
 	maxTurns = 12
-	maxReply = 6000
+	maxReply = 8000 // with the thinking of the model
 )
 
 func (c client) complete(ctx context.Context, model string, msgs []message, tool any, last int) (reply, error) {
@@ -232,7 +234,7 @@ func (c client) run(ctx context.Context, l language, model string, d *bench.Data
 
 func main() {
 	gpy.WorkerMain()
-	models := flag.String("models", "gpt-oss-20b,gemma-4-26b-a4b,mistral-small-3.2-24b-instruct", "models, separated by commas")
+	models := flag.String("models", "glm-5.3-flash,deepseek-v4-flash-0731,deepseek-v4.1-flash", "models, separated by commas")
 	url := flag.String("url", "https://api.melious.ai/v1", "OpenAI-compatible endpoint")
 	reps := flag.Int("reps", 2, "repetitions, each with data of its own")
 	limit := flag.Int("limit", 950_000, "tokens for the whole test, including earlier results in -out")
