@@ -47,16 +47,17 @@ const (
 )
 
 type lexer struct {
-	file   string
-	src    string
-	i      int
-	line   int32
-	bol    int // offset of the current line start
-	colOff int32
-	parens []byte
-	indent []int
-	toks   []token
-	ignore map[int32]bool
+	file    string
+	src     string
+	i       int
+	line    int32
+	bol     int // offset of the current line start
+	colOff  int32
+	parens  []byte
+	indent  []int
+	toks    []token
+	ignore  map[int32]bool
+	escapes []Pos // see Module.Escapes
 }
 
 func (l *lexer) pos() Pos { return Pos{l.line, int32(l.i-l.bol) + 1 + l.colOff} }
@@ -329,6 +330,9 @@ func (l *lexer) str(prefix string) {
 	body := l.i
 	l.scanString(q, triple, isF, raw, p, 0)
 	content := l.src[body:l.i]
+	if triple && !raw && !isB && strings.Contains(content, "\n") && hasNewlineEscape(content) {
+		l.escapes = append(l.escapes, p)
+	}
 	if triple {
 		l.i += 3
 	} else {
@@ -350,6 +354,19 @@ func (l *lexer) str(prefix string) {
 	} else {
 		t.val = strings.ToValidUTF8(content, "\uFFFD")
 	}
+}
+
+// hasNewlineEscape looks for \n, but not for an escaped backslash before n.
+func hasNewlineEscape(s string) bool {
+	for i := 0; i+1 < len(s); i++ {
+		if s[i] == '\\' {
+			if s[i+1] == 'n' {
+				return true
+			}
+			i++
+		}
+	}
+	return false
 }
 
 // scanString moves l.i to the closing quote.

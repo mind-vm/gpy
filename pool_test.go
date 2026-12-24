@@ -194,6 +194,10 @@ except TypeError:
 		if _, err := p.Run(ctx, job); !errors.As(err, &ce) || len(ce.Diagnostics) < 2 {
 			t.Errorf("check: %v", err)
 		}
+		job.Source = "import math\n5"
+		if res, err := p.Run(ctx, job); err != nil || res.Value != int64(5) || len(res.Warnings) != 1 || res.Warnings[0].Code != "unused-import" {
+			t.Errorf("warnings: %+v %v", res, err)
+		}
 		job.Check, job.Source = false, "1"
 		job.Inputs = map[string]any{"c": make(chan int)}
 		if _, err := p.Run(ctx, job); err == nil {
@@ -315,7 +319,7 @@ func evilWorker(mode string) {
 		send('H', 99, false)
 		time.Sleep(time.Minute)
 	}
-	send('H', 2, false)
+	send('H', 3, false)
 	r := bufio.NewReader(os.Stdin)
 	for {
 		kind, _, err := wire.ReadFrame(r, func() int64 { return 1 << 30 })
@@ -348,9 +352,9 @@ func evilWorker(mode string) {
 				send('O', strings.Repeat("x", 1000))
 			}
 		case "types":
-			send('D', nil, []any{"script", 1, 2, 3}, usage, "", false, []any{})
+			send('D', nil, []any{"script", 1, 2, 3}, usage, "", false, []any{}, []any{})
 		case "usage":
-			send('D', nil, nil, []any{"a"}, "", false, []any{})
+			send('D', nil, nil, []any{"a"}, "", false, []any{}, []any{})
 		case "hang":
 		}
 	}

@@ -278,6 +278,8 @@ type Result struct {
 	Truncated bool // output exceeded Limits.Output
 	Usage     Usage
 	HostCalls []HostCall
+	// Warnings of the check, if one was requested. The script ran anyway.
+	Warnings []Diagnostic
 }
 
 // Run executes the program in a new sandbox. The error is a *ScriptError,

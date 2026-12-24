@@ -53,7 +53,7 @@ func Parse(file, src string) (m *Module, err error) {
 		}
 		body = append(body, p.stmt()...)
 	}
-	return &Module{File: file, Body: body, Ignore: lx.ignore}, nil
+	return &Module{File: file, Body: body, Ignore: lx.ignore, Escapes: lx.escapes}, nil
 }
 
 func (p *parser) cur() *token { return &p.toks[p.i] }

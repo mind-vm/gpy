@@ -442,9 +442,11 @@ func (p *Pool) Run(ctx context.Context, job Job) (*Result, error) {
 	begin, started := time.Now(), false
 	if p.cfg.Isolation == InProcess {
 		var prog *Program
-		if prog, err = p.compile(&job); err == nil {
+		var warnings []Diagnostic
+		if prog, warnings, err = p.compile(&job); err == nil {
 			begin = time.Now()
 			res, err = prog.Run(ctx, *opt)
+			res.Warnings = warnings
 		}
 	} else {
 		m := newRunMsg(opt)
@@ -490,20 +492,21 @@ func (p *Pool) withAbort(ctx context.Context) (context.Context, func()) {
 	return ctx, func() { stop(); cancel() }
 }
 
-func (p *Pool) compile(job *Job) (*Program, error) {
+func (p *Pool) compile(job *Job) (prog *Program, warnings []Diagnostic, err error) {
 	if job.Program != nil {
-		return job.Program, nil
+		return job.Program, nil, nil
 	}
 	if job.Check {
 		var names []string
 		for n := range job.Inputs {
 			names = append(names, n)
 		}
-		if err := checkFirst(job.Name, job.Source, CheckOptions{Modules: p.modules, Host: job.Host, Inputs: names}); err != nil {
-			return nil, err
+		if warnings, err = checkFirst(job.Name, job.Source, CheckOptions{Modules: p.modules, Host: job.Host, Inputs: names}); err != nil {
+			return nil, nil, err
 		}
 	}
-	return Compile(job.Name, job.Source, CompileOptions{Modules: p.modules, Host: job.Host})
+	prog, err = Compile(job.Name, job.Source, CompileOptions{Modules: p.modules, Host: job.Host})
+	return prog, warnings, err
 }
 
 // finish updates the quota and the statistics.

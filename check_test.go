@@ -58,6 +58,14 @@ a, b = 1, 2, 3  # want: unpack
 for x in 5: pass  # want: not-iterable
 None < 3  # want: operator
 sorted([3, 1])[0] + 1
+write = print
+write("""package main  # want: newline-escape
+fmt.Println("x\n")
+""")
+write(r"""package main
+fmt.Println("x\n")
+""", """one line\n""", """a \\n b
+""")
 d = defaultdict(list)
 d["a"].append(1)
 

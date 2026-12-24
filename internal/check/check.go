@@ -84,6 +84,9 @@ func Check(m *syntax.Module, env Env) []Diagnostic {
 	c.collect(c.globals, m.Body)
 	c.block(c.globals, m.Body)
 	c.finish(c.globals)
+	for _, p := range m.Escapes {
+		c.warn(p, "newline-escape", `\n in this multi-line text becomes a line break; write r"""...""" if the text shall contain the two characters, for example in source code`)
+	}
 	sort.SliceStable(c.out, func(i, j int) bool {
 		a, b := c.out[i], c.out[j]
 		return a.Line < b.Line || a.Line == b.Line && a.Col < b.Col

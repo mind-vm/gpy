@@ -33,12 +33,12 @@ const (
 	msgHello  = 'H' // protocol version, whether system calls are filtered
 	msgOutput = 'O' // text
 	msgCall   = 'Q' // call number, name, args, kwargs
-	msgDone   = 'D' // value, error, usage, output, truncated, names
+	msgDone   = 'D' // value, error, usage, output, truncated, names, warnings
 )
 
 const (
 	workerEnv     = "GPY_WORKER"
-	workerVersion = 2
+	workerVersion = 3
 	exitMemory    = 86 // the worker's own memory watchdog
 	exitDeadline  = 87 // the run took much longer than allowed
 	maxProgram    = 64 << 20
@@ -268,7 +268,7 @@ func (w *worker) job(j workerJob) error {
 	u := res.Usage
 	usage := []any{u.Steps, u.ExecTime, u.HostTime, u.CPUTime, u.PeakMemory, u.LiveMemory, u.Allocated, u.Traces, u.OutputBytes}
 	done := func(v any, err error) error {
-		return w.send(msgDone, v, encodeError(err), usage, out.String(), res.Truncated, names)
+		return w.send(msgDone, v, encodeError(err), usage, out.String(), res.Truncated, names, encodeDiagnostics(res.Warnings))
 	}
 	if e := done(res.Value, err); e != nil {
 		return done(nil, fmt.Errorf("result: %w", e))
@@ -341,6 +341,7 @@ func (w *worker) execute(ctx context.Context, m *runMsg, stdout func(string)) (r
 		return res, names, err
 	}
 	p := w.programs[m.hash]
+	var warnings []Diagnostic
 	switch {
 	case p != nil:
 	case len(m.program) > 0:
@@ -360,7 +361,7 @@ func (w *worker) execute(ctx context.Context, m *runMsg, stdout func(string)) (r
 			for n := range inputs {
 				in = append(in, n)
 			}
-			if err := checkFirst(m.name, m.src, CheckOptions{Modules: w.modules, Host: host, Inputs: in}); err != nil {
+			if warnings, err = checkFirst(m.name, m.src, CheckOptions{Modules: w.modules, Host: host, Inputs: in}); err != nil {
 				return res, nil, err
 			}
 		}
@@ -369,6 +370,7 @@ func (w *worker) execute(ctx context.Context, m *runMsg, stdout func(string)) (r
 		}
 	}
 	res, err = p.Run(ctx, RunOptions{Limits: m.limits, Inputs: inputs, Host: host, Stdout: stdout, Now: now, Seed: seed, Sleep: m.sleep})
+	res.Warnings = warnings
 	return res, nil, err
 }
 
@@ -445,6 +447,25 @@ func encodeTrace(tb []TraceEntry) []any {
 	return out
 }
 
+func encodeDiagnostics(diags []Diagnostic) []any {
+	ds := make([]any, min(len(diags), maxErrDiags))
+	for i := range ds {
+		d := diags[i]
+		ds[i] = []any{clip(d.File, maxErrName), d.Line, d.Col, d.Code, d.Error, clip(d.Message, 1024)}
+	}
+	return ds
+}
+
+// decodeDiagnostics panics if the data is malformed.
+func decodeDiagnostics(v any) (out []Diagnostic) {
+	for _, x := range v.([]any) {
+		d := x.([]any)
+		out = append(out, Diagnostic{File: d[0].(string), Line: int(d[1].(int64)), Col: int(d[2].(int64)),
+			Code: d[3].(string), Error: d[4].(bool), Message: d[5].(string)})
+	}
+	return
+}
+
 func encodeError(err error) any {
 	var (
 		se *ScriptError
@@ -463,12 +484,7 @@ func encodeError(err error) any {
 	case errors.As(err, &sy):
 		return []any{"syntax", clip(sy.File, maxErrName), int(sy.Pos.Line), int(sy.Pos.Col), clip(sy.Msg, maxErrText)}
 	case errors.As(err, &ce):
-		ds := make([]any, min(len(ce.Diagnostics), maxErrDiags))
-		for i := range ds {
-			d := ce.Diagnostics[i]
-			ds[i] = []any{clip(d.File, maxErrName), d.Line, d.Col, d.Code, d.Error, clip(d.Message, 1024)}
-		}
-		return []any{"check", ds}
+		return []any{"check", encodeDiagnostics(ce.Diagnostics)}
 	case errors.As(err, &ie):
 		return []any{"internal", clip(fmt.Sprint(ie.Panic), maxErrText), clip(string(ie.Stack), maxErrText)}
 	case errors.Is(err, ErrSessionLost):
@@ -505,13 +521,7 @@ func decodeError(v any) (err error) {
 		e.Pos.Line, e.Pos.Col = int32(f[2].(int64)), int32(f[3].(int64))
 		return e
 	case "check":
-		ce := &CheckError{}
-		for _, x := range f[1].([]any) {
-			d := x.([]any)
-			ce.Diagnostics = append(ce.Diagnostics, Diagnostic{File: d[0].(string), Line: int(d[1].(int64)), Col: int(d[2].(int64)),
-				Code: d[3].(string), Error: d[4].(bool), Message: d[5].(string)})
-		}
-		return ce
+		return &CheckError{decodeDiagnostics(f[1])}
 	case "internal":
 		return &InternalError{Panic: f[1].(string), Stack: []byte(f[2].(string))}
 	case "lost":

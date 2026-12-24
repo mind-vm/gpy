@@ -98,7 +98,8 @@ func (s *Session) Run(ctx context.Context, name, src string, opt ScriptOptions) 
 		for n := range opt.Inputs {
 			names = append(names, n)
 		}
-		if err := checkFirst(name, src, CheckOptions{Modules: s.opt.Modules, Host: s.opt.Host, Inputs: names}); err != nil {
+		var err error
+		if s.res.Warnings, err = checkFirst(name, src, CheckOptions{Modules: s.opt.Modules, Host: s.opt.Host, Inputs: names}); err != nil {
 			return s.res, err
 		}
 	}
@@ -155,13 +156,13 @@ func (s *Session) Close() {
 	}
 }
 
-// checkFirst returns a *CheckError if the script has errors.
-func checkFirst(name, src string, opt CheckOptions) error {
+// checkFirst returns the warnings, or a *CheckError if the script has errors.
+func checkFirst(name, src string, opt CheckOptions) ([]Diagnostic, error) {
 	d := Check(name, src, opt)
 	for _, x := range d {
 		if x.Error {
-			return &CheckError{d}
+			return nil, &CheckError{d}
 		}
 	}
-	return nil
+	return d, nil
 }

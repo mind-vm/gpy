@@ -409,6 +409,9 @@ type Module struct {
 	Body []Stmt
 	// Ignore holds lines carrying a "# type: ignore" or "# noqa" comment.
 	Ignore map[int32]bool
+	// Escapes are the positions of texts in triple quotes that contain both
+	// real line breaks and the escape \n.
+	Escapes []Pos
 }
 
 // Op is an operator. The values are part of the bytecode format.

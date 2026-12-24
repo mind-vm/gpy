@@ -1,0 +1,342 @@
+// Package thinkingcore lets Python scripts use the packs of thinking-core.
+//
+// It is a prototype and a module of its own, so that gpy itself stays free
+// of dependencies.
+//
+// A script runs inside an execution of a sandbox.Sandbox, and every call of a
+// pack function goes through that sandbox's gate exactly like a call from
+// JavaScript: validation, policy, approvals, call limits, replay and events
+// are thinking-core's own code. The adapter only translates values, errors
+// and the way a script is stopped.
+package thinkingcore
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"math"
+	"math/big"
+	"reflect"
+	"strings"
+	"time"
+
+	"github.com/dop251/goja"
+	"github.com/mind-vm/gpy"
+	"github.com/mind-vm/thinking-core/sandbox"
+)
+
+// Func says how a pack function looks in Python. Packs describe themselves in
+// TypeScript, which cannot be translated reliably, so this is written by hand.
+type Func struct {
+	// Name is the function's name in the sandbox (FuncSpec.Name), for example
+	// "stores.list". In Python it becomes stores.list after "import stores".
+	// A name without a dot becomes a global function.
+	Name string
+	// Signature is the Python signature: "def list() -> list[dict]". It is
+	// used to check scripts before they run. Parameters with the default
+	// None may be left out.
+	Signature string
+	// Doc describes the function to the model.
+	Doc string
+}
+
+// Config configures a Runner.
+type Config struct {
+	// Pool runs the scripts, in worker processes or in this process.
+	Pool *gpy.Pool
+	// Tenant is passed to the pool for its limits per tenant.
+	Tenant string
+	Limits gpy.Limits
+	// Funcs are the pack functions scripts may use. Others cannot be reached.
+	Funcs []Func
+}
+
+// Runner runs Python scripts with the packs of one sandbox. Like the sandbox
+// it must not be used concurrently.
+type Runner struct {
+	cfg  Config
+	sb   *sandbox.Sandbox
+	host *gpy.Host
+	call goja.Callable // calls a function from JavaScript, see New
+	run  *run
+}
+
+type run struct {
+	exec   func()
+	cancel context.CancelFunc
+	halted error // the interrupt that stopped the sandbox
+}
+
+const entry = "__gpy"
+
+// New prepares a sandbox for running Python.
+func New(sb *sandbox.Sandbox, cfg Config) (*Runner, error) {
+	if cfg.Pool == nil {
+		return nil, errors.New("thinkingcore: Pool is required")
+	}
+	r := &Runner{cfg: cfg, sb: sb, host: gpy.NewHost()}
+	rt := sb.Runtime()
+	// A halted sandbox is only noticed by running JavaScript code: goja then
+	// stops with an interrupt, before the next instruction.
+	v, err := rt.RunString("(function (f, args) { var v = f.apply(undefined, args); return v; })")
+	if err != nil {
+		return nil, err
+	}
+	r.call, _ = goja.AssertFunction(v)
+	// Not enumerable, so the sandbox neither lists nor resets it.
+	if err := rt.GlobalObject().DefineDataProperty(entry, rt.ToValue(func(goja.FunctionCall) goja.Value {
+		if r.run != nil && r.run.exec != nil {
+			f := r.run.exec
+			r.run.exec = nil // a script cannot start itself again
+			f()
+		}
+		return goja.Undefined()
+	}), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE); err != nil {
+		return nil, err
+	}
+
+	specs := map[string]sandbox.FuncSpec{}
+	for _, s := range sb.Specs() {
+		specs[s.Name] = s
+	}
+	for _, f := range cfg.Funcs {
+		spec, ok := specs[f.Name]
+		if !ok {
+			return nil, fmt.Errorf("thinkingcore: the sandbox has no function %q", f.Name)
+		}
+		if err := r.bind(spec, f); err != nil {
+			return nil, err
+		}
+	}
+	return r, nil
+}
+
+func (r *Runner) bind(spec sandbox.FuncSpec, f Func) error {
+	path := spec.Global
+	if path == "" {
+		path = spec.Name
+	}
+	var fn goja.Value = r.sb.Runtime().GlobalObject()
+	for _, p := range strings.Split(path, ".") {
+		o, ok := fn.(*goja.Object)
+		if !ok || o.Get(p) == nil {
+			return fmt.Errorf("thinkingcore: %s is not bound in the sandbox", path)
+		}
+		fn = o.Get(p)
+	}
+	n, err := paramCount(f.Signature)
+	if err != nil {
+		return err
+	}
+	goFn := r.function(fn, n)
+	module, _ := splitName(f.Name)
+	if module == "" {
+		return r.host.Func(f.Signature, goFn)
+	}
+	return r.host.ModuleFunc(module, f.Signature, goFn)
+}
+
+// splitName turns "mcp.github.search" into the module mcp_github and search.
+func splitName(name string) (module, fn string) {
+	i := strings.LastIndexByte(name, '.')
+	if i < 0 {
+		return "", name
+	}
+	return strings.ReplaceAll(name[:i], ".", "_"), name[i+1:]
+}
+
+// paramCount finds the number of parameters by registering functions with a
+// growing number of them: gpy knows how to read signatures.
+func paramCount(signature string) (int, error) {
+	var err error
+	for n := range 17 {
+		if err = gpy.NewHost().Func(signature, variadic(n, nil)); err == nil {
+			return n, nil
+		}
+	}
+	return 0, fmt.Errorf("thinkingcore: %w", err)
+}
+
+var (
+	ctxType = reflect.TypeFor[context.Context]()
+	anyType = reflect.TypeFor[any]()
+	errType = reflect.TypeFor[error]()
+)
+
+// variadic returns func(ctx, any, any, ...) (any, error) with n parameters.
+func variadic(n int, f func(args []any) (any, error)) any {
+	in := []reflect.Type{ctxType}
+	for range n {
+		in = append(in, anyType)
+	}
+	t := reflect.FuncOf(in, []reflect.Type{anyType, errType}, false)
+	return reflect.MakeFunc(t, func(v []reflect.Value) []reflect.Value {
+		args := make([]any, n)
+		for i := range args {
+			args[i] = v[i+1].Interface()
+		}
+		res, err := f(args)
+		out := []reflect.Value{reflect.New(anyType).Elem(), reflect.New(errType).Elem()}
+		if res != nil {
+			out[0].Set(reflect.ValueOf(res))
+		}
+		if err != nil {
+			out[1].Set(reflect.ValueOf(err))
+		}
+		return out
+	}).Interface()
+}
+
+// function calls a gated function of the sandbox. It runs on the goroutine
+// that executes the sandbox, as goja requires: gpy calls host functions on
+// the goroutine that called Pool.Run.
+func (r *Runner) function(fn goja.Value, n int) any {
+	return variadic(n, func(args []any) (any, error) {
+		rt := r.sb.Runtime()
+		for len(args) > 0 && args[len(args)-1] == nil {
+			args = args[:len(args)-1] // left out in Python, missing in JavaScript
+		}
+		vals := make([]any, len(args))
+		for i, a := range args {
+			v, err := toJS(a)
+			if err != nil {
+				return nil, err
+			}
+			vals[i] = rt.ToValue(v)
+		}
+		v, err := r.call(goja.Undefined(), fn, rt.NewArray(vals...))
+		var stop *goja.InterruptedError
+		if errors.As(err, &stop) {
+			// Suspended, timed out or canceled. JavaScript cannot catch that,
+			// so Python must not either: canceling its context ends it.
+			r.run.halted = stop
+			r.run.cancel()
+			return nil, stop
+		}
+		if err != nil {
+			return nil, gpy.Raise("RuntimeError", "%s", message(err))
+		}
+		if goja.IsUndefined(v) || goja.IsNull(v) {
+			return nil, nil
+		}
+		return v.Export(), nil
+	})
+}
+
+// message is the text of a JavaScript exception without its stack.
+func message(err error) string {
+	var ex *goja.Exception
+	if errors.As(err, &ex) {
+		if o, ok := ex.Value().(*goja.Object); ok {
+			if m := o.Get("message"); m != nil && !goja.IsUndefined(m) {
+				return m.String()
+			}
+		}
+		return ex.Value().String()
+	}
+	return err.Error()
+}
+
+// toJS converts what gpy passes to host functions. JavaScript has only
+// floating point numbers, so large integers are refused instead of changed.
+func toJS(v any) (any, error) {
+	switch v := v.(type) {
+	case int64:
+		if v > 1<<53 || v < -1<<53 {
+			return nil, gpy.Raise("OverflowError", "integer %d is too large for this function; pass it as text", v)
+		}
+	case *big.Int:
+		return nil, gpy.Raise("OverflowError", "integer is too large for this function; pass it as text")
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, gpy.Raise("ValueError", "nan and inf cannot be passed to this function")
+		}
+	case []byte:
+		return base64.StdEncoding.EncodeToString(v), nil
+	case time.Time:
+		return v.Format(time.RFC3339Nano), nil
+	case []any:
+		out := make([]any, len(v))
+		for i, x := range v {
+			y, err := toJS(x)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = y
+		}
+		return out, nil
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, x := range v {
+			y, err := toJS(x)
+			if err != nil {
+				return nil, err
+			}
+			out[k] = y
+		}
+		return out, nil
+	}
+	return v, nil
+}
+
+// Options configure one run.
+type Options struct {
+	Inputs map[string]any
+	// Now and Seed make the run repeatable. A script that may be suspended
+	// needs both to be the same when it runs again, because the calls before
+	// the suspension are answered from the sandbox's replay cache by their
+	// position.
+	Now  time.Time
+	Seed uint64
+}
+
+// Run checks and executes a script. The error is a *gpy.CheckError or
+// *gpy.ScriptError the model can act on, a *sandbox.Suspension if a call waits
+// for something, or another error of the sandbox or the pool. After a
+// suspension, pass the answers with Sandbox.SetResolutions and run the same
+// script again.
+func (r *Runner) Run(ctx context.Context, name, src string, opt Options) (*gpy.Result, error) {
+	if opt.Now.IsZero() {
+		opt.Now = time.Now()
+	}
+	pyCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	res := &gpy.Result{}
+	var err error
+	ran := false
+	r.run = &run{cancel: cancel}
+	defer func() { r.run = nil }()
+	r.run.exec = func() {
+		ran = true
+		res, err = r.cfg.Pool.Run(pyCtx, gpy.Job{Tenant: r.cfg.Tenant, Name: name, Source: src, Check: true, RunOptions: gpy.RunOptions{
+			Limits: r.cfg.Limits, Inputs: opt.Inputs, Host: r.host, Seed: &opt.Seed, Now: func() time.Time { return opt.Now }}})
+		if r.run.halted != nil {
+			panic(r.run.halted) // continue to stop the sandbox
+		}
+	}
+	_, _, execErr := r.sb.ExecuteTurnContext(ctx, entry+"()", nil)
+	if execErr != nil {
+		return res, execErr
+	}
+	if !ran {
+		return res, errors.New("thinkingcore: the sandbox did not run the script")
+	}
+	return res, err
+}
+
+// Prompt describes the functions to a model, as Python stubs.
+func (r *Runner) Prompt() string {
+	var b strings.Builder
+	last := ""
+	for _, f := range r.cfg.Funcs {
+		module, _ := splitName(f.Name)
+		if module != last && module != "" {
+			fmt.Fprintf(&b, "# import %s\n", module)
+		}
+		last = module
+		sig := strings.TrimSuffix(strings.TrimSpace(f.Signature), ":")
+		fmt.Fprintf(&b, "%s:\n    \"\"\"%s\"\"\"\n\n", sig, f.Doc)
+	}
+	return strings.TrimSpace(b.String())
+}
