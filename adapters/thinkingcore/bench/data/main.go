@@ -66,7 +66,8 @@ type result struct {
 	Aborted           bool   `json:",omitempty"` // by the provider or the token limit: only its tokens count
 	Answer            string
 	Turns             int
-	Prompt, Output    int // tokens
+	Prompt, Output    int      // tokens
+	Notes             []string `json:",omitempty"` // warnings of the agent loop
 	Scripts           []script
 }
 
@@ -105,6 +106,8 @@ type client struct {
 	url, key string
 	tokens   *budget
 	pace     <-chan time.Time // one request per tick
+	agent    bool             // see runAgent
+	pool     *gpy.Pool
 }
 
 const (
@@ -168,7 +171,14 @@ func (c client) complete(ctx context.Context, model string, msgs []message, tool
 	}
 }
 
+// runAgent runs the agent loop of thinking-core instead of the one here. It
+// needs the build tag language, see AGENT.md.
+var runAgent func(ctx context.Context, c client, l language, model string, d *bench.Data, t bench.Task, rep int) result
+
 func (c client) run(ctx context.Context, l language, model string, d *bench.Data, t bench.Task, rep int) result {
+	if c.agent {
+		return runAgent(ctx, c, l, model, d, t, rep)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
 	defer cancel()
 	out := result{Lang: l.name, Model: model, Task: t.ID, Rep: rep}
@@ -241,9 +251,10 @@ func main() {
 	parallel := flag.Int("parallel", 6, "runs at the same time")
 	rpm := flag.Int("rpm", 100, "requests per minute; the account may send 120")
 	file := flag.String("out", "bench/data/results.jsonl", "results; finished runs are not repeated")
+	agent := flag.Bool("agent", false, "use the agent loop of thinking-core")
 	only := flag.Bool("show", false, "only show the results")
 	flag.Parse()
-	if err := test(strings.Split(*models, ","), *url, *file, *reps, *limit, *parallel, *rpm, *only); err != nil {
+	if err := test(strings.Split(*models, ","), *url, *file, *reps, *limit, *parallel, *rpm, *agent, *only); err != nil {
 		fmt.Fprintln(os.Stderr, "data:", err)
 		os.Exit(1)
 	}
@@ -270,7 +281,10 @@ func load(file string) (out []result, err error) {
 	return out, s.Err()
 }
 
-func test(models []string, url, file string, reps, limit, parallel, rpm int, only bool) error {
+func test(models []string, url, file string, reps, limit, parallel, rpm int, agent, only bool) error {
+	if agent && !only && runAgent == nil {
+		return errors.New("-agent needs the build tag language, see AGENT.md")
+	}
 	results, err := load(file)
 	if err != nil {
 		return err
@@ -291,7 +305,7 @@ func test(models []string, url, file string, reps, limit, parallel, rpm int, onl
 		}
 		defer f.Close()
 		done := map[string]bool{}
-		c := client{url, key, &budget{limit: limit}, time.Tick(time.Minute / time.Duration(rpm))}
+		c := client{url, key, &budget{limit: limit}, time.Tick(time.Minute / time.Duration(rpm)), agent, pool}
 		for _, r := range results {
 			if !r.Aborted {
 				done[r.key()] = true
