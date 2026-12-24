@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -101,6 +102,7 @@ func (b *budget) settle(n, used int) {
 type client struct {
 	url, key string
 	tokens   *budget
+	pace     <-chan time.Time // one request per tick
 }
 
 const (
@@ -117,13 +119,21 @@ func (c client) complete(ctx context.Context, model string, msgs []message, tool
 	defer func() { c.tokens.settle(reserve, r.Usage.PromptTokens+r.Usage.CompletionTokens) }()
 	body, _ := json.Marshal(map[string]any{"model": model, "messages": msgs, "tools": []any{tool}, "max_tokens": maxReply})
 	for try := 0; ; try++ {
+		select {
+		case <-c.pace:
+		case <-ctx.Done():
+			return r, ctx.Err()
+		}
 		req, _ := http.NewRequestWithContext(ctx, "POST", c.url+"/chat/completions", bytes.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+c.key)
 		req.Header.Set("Content-Type", "application/json")
 		res, err := http.DefaultClient.Do(req)
 		var b []byte
-		status := 0
+		status, wait := 0, time.Duration(4<<try)*time.Second
 		if err == nil {
+			if n, err := strconv.Atoi(res.Header.Get("Retry-After")); err == nil {
+				wait = time.Duration(n+1) * time.Second
+			}
 			status = res.StatusCode
 			b, err = io.ReadAll(res.Body)
 			res.Body.Close()
@@ -139,7 +149,7 @@ func (c client) complete(ctx context.Context, model string, msgs []message, tool
 		}
 		if err == nil {
 			err = fmt.Errorf("HTTP %d: %.200s", status, b)
-			if status == 401 || status == 402 || bytes.Contains(b, []byte("insufficient_quota")) {
+			if status == 401 || status == 402 || bytes.Contains(b, []byte(`"billing_error"`)) {
 				c.tokens.mu.Lock()
 				c.tokens.stop = err
 				c.tokens.mu.Unlock()
@@ -150,7 +160,7 @@ func (c client) complete(ctx context.Context, model string, msgs []message, tool
 			return r, err
 		}
 		select {
-		case <-time.After(time.Duration(4<<try) * time.Second):
+		case <-time.After(wait):
 		case <-ctx.Done():
 		}
 	}
@@ -227,10 +237,11 @@ func main() {
 	reps := flag.Int("reps", 2, "repetitions, each with data of its own")
 	limit := flag.Int("limit", 950_000, "tokens for the whole test, including earlier results in -out")
 	parallel := flag.Int("parallel", 6, "runs at the same time")
+	rpm := flag.Int("rpm", 100, "requests per minute; the account may send 120")
 	file := flag.String("out", "bench/data/results.jsonl", "results; finished runs are not repeated")
 	only := flag.Bool("show", false, "only show the results")
 	flag.Parse()
-	if err := test(strings.Split(*models, ","), *url, *file, *reps, *limit, *parallel, *only); err != nil {
+	if err := test(strings.Split(*models, ","), *url, *file, *reps, *limit, *parallel, *rpm, *only); err != nil {
 		fmt.Fprintln(os.Stderr, "data:", err)
 		os.Exit(1)
 	}
@@ -257,7 +268,7 @@ func load(file string) (out []result, err error) {
 	return out, s.Err()
 }
 
-func test(models []string, url, file string, reps, limit, parallel int, only bool) error {
+func test(models []string, url, file string, reps, limit, parallel, rpm int, only bool) error {
 	results, err := load(file)
 	if err != nil {
 		return err
@@ -278,7 +289,7 @@ func test(models []string, url, file string, reps, limit, parallel int, only boo
 		}
 		defer f.Close()
 		done := map[string]bool{}
-		c := client{url, key, &budget{limit: limit}}
+		c := client{url, key, &budget{limit: limit}, time.Tick(time.Minute / time.Duration(rpm))}
 		for _, r := range results {
 			if !r.Aborted {
 				done[r.key()] = true

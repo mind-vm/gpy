@@ -130,14 +130,14 @@ func TestLoop(t *testing.T) {
 	t.Setenv("MELIOUS_API_KEY", "test")
 	file := filepath.Join(t.TempDir(), "results.jsonl")
 	// The first pass stops at its limit, the second finishes the rest.
-	if err := test([]string{"m"}, srv.URL, file, 1, 40_000, 2, false); err != nil {
+	if err := test([]string{"m"}, srv.URL, file, 1, 40_000, 2, 60_000, false); err != nil {
 		t.Fatal(err)
 	}
 	first, err := load(file)
 	if err != nil || len(first) == 0 || len(first) == 32 {
 		t.Fatalf("the limit did not stop the test: %d runs, %v", len(first), err)
 	}
-	if err := test([]string{"m"}, srv.URL, file, 1, 1_000_000, 2, false); err != nil {
+	if err := test([]string{"m"}, srv.URL, file, 1, 1_000_000, 2, 60_000, false); err != nil {
 		t.Fatal(err)
 	}
 	all, err := load(file)
@@ -162,12 +162,12 @@ func TestNoCredits(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		w.WriteHeader(429)
-		io.WriteString(w, `{"error":{"code":"insufficient_quota"}}`)
+		io.WriteString(w, `{"error":{"type":"billing_error","code":"insufficient_quota"}}`)
 	}))
 	defer srv.Close()
 	t.Setenv("MELIOUS_API_KEY", "test")
 	file := filepath.Join(t.TempDir(), "results.jsonl")
-	if err := test([]string{"m"}, srv.URL, file, 1, 1_000_000, 2, false); err != nil {
+	if err := test([]string{"m"}, srv.URL, file, 1, 1_000_000, 2, 60_000, false); err != nil {
 		t.Fatal(err)
 	}
 	if n := requests.Load(); n > 2 {
