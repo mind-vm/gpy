@@ -6,8 +6,10 @@ import (
 	"math"
 	"math/big"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -15,7 +17,8 @@ import (
 // unlike the values passed to host functions they keep their exact type, and
 // two names for the same list still name one list afterwards.
 //
-//	version, names, lost names with the reason, one value per name
+//	version, names with a description, lost names with the reason,
+//	one value per name
 //
 // Containers and strings are numbered in the order they start, 'r' refers
 // back to one.
@@ -67,7 +70,7 @@ func (vm *VM) SaveVars() (b []byte, err error) {
 	}
 	all := vm.GlobalNames()
 	sort.Strings(all)
-	var names []string
+	var names, types []string
 	m := vm.modules["__main__"]
 	for _, n := range all {
 		if strings.HasPrefix(n, "__") && strings.HasSuffix(n, "__") {
@@ -89,11 +92,11 @@ func (vm *VM) SaveVars() (b []byte, err error) {
 			w.b, w.order = w.b[:size], w.order[:count]
 			continue
 		}
-		names = append(names, n)
+		names, types = append(names, n), append(types, shorten(describe(v, 0)))
 	}
 	head := binary.AppendUvarint([]byte{varsVersion}, uint64(len(names)))
-	for _, n := range names {
-		head = putStr(head, n)
+	for i, n := range names {
+		head = putStr(putStr(head, n), types[i])
 	}
 	missing := make([]string, 0, len(gone))
 	for n := range gone {
@@ -412,49 +415,148 @@ func (r *varReader) text() (string, error) {
 // VarNames reads the names in saved variables, and those that were lost
 // with the reason. No data at all means no variables.
 func VarNames(b []byte) (names []string, lost map[string]string, err error) {
-	names, lost, _, err = varHead(b)
+	names, _, lost, _, err = varHead(b)
 	return
 }
 
-func varHead(b []byte) (names []string, lost map[string]string, rest []byte, err error) {
+// VarTypes reads the names in saved variables and what each one holds.
+func VarTypes(b []byte) (names, types []string, err error) {
+	names, types, _, _, err = varHead(b)
+	return
+}
+
+// describe names the type of a value and what is in it, without any data
+// except the keys of small dicts.
+func describe(v Value, depth int) string {
+	of := func(name string, n int, items ...Value) string {
+		if n == 0 {
+			return "empty " + name
+		}
+		if depth < 3 {
+			var in []string
+			for _, x := range items {
+				in = append(in, describe(x, depth+1))
+			}
+			name += "[" + strings.Join(in, ", ") + "]"
+		}
+		return name + " (" + strconv.Itoa(n) + ")"
+	}
+	switch o := v.ref.(type) {
+	case *List:
+		if len(o.items) > 0 {
+			return of("list", len(o.items), o.items[0])
+		}
+		return of("list", 0)
+	case *Set:
+		for _, e := range o.d.ents {
+			if e.k.ref != nil {
+				return of(typeName(v), o.d.live, e.k)
+			}
+		}
+		return of(typeName(v), 0)
+	case *Deque:
+		return typeName(v) + " (" + strconv.Itoa(o.n) + ")"
+	case *Tuple:
+		if len(o.items) <= 6 && depth < 3 {
+			var in []string
+			for _, x := range o.items {
+				in = append(in, describe(x, depth+1))
+			}
+			return "(" + strings.Join(in, ", ") + ")"
+		}
+		return of("tuple", len(o.items), o.items[0])
+	case *Dict:
+		record := o.cls == clsDict && o.live > 0 && o.live <= 12 && depth < 3
+		var in []string
+		var first entry
+		for _, e := range o.ents {
+			if e.k.ref == nil {
+				continue
+			}
+			if first.k.ref == nil {
+				first = e
+			}
+			k, ok := e.k.ref.(*Str)
+			if !ok || !identifier(k.s) {
+				record = false
+			}
+			if !record {
+				break
+			}
+			in = append(in, k.s+": "+describe(e.v, depth+1))
+		}
+		if record {
+			return "{" + strings.Join(in, ", ") + "}"
+		}
+		if first.k.ref == nil {
+			return of(typeName(v), 0)
+		}
+		return of(typeName(v), o.live, first.k, first.v)
+	}
+	return typeName(v)
+}
+
+// shorten bounds a description: a few nested records would fill a prompt.
+func shorten(s string) string {
+	const size = 300
+	if len(s) <= size {
+		return s
+	}
+	return strings.ToValidUTF8(s[:size], "") + "..."
+}
+
+func identifier(s string) bool {
+	for i, r := range s {
+		if r != '_' && !unicode.IsLetter(r) && (i == 0 || !unicode.IsDigit(r)) {
+			return false
+		}
+	}
+	return s != "" && len(s) <= 40
+}
+
+func varHead(b []byte) (names, types []string, lost map[string]string, rest []byte, err error) {
 	if len(b) == 0 {
-		return nil, nil, nil, nil
+		return nil, nil, nil, nil, nil
 	}
 	r := &varReader{b: b}
 	if v, _ := r.byte(); v != varsVersion {
-		return nil, nil, nil, ErrVars
+		return nil, nil, nil, nil, ErrVars
 	}
 	n, err := r.count()
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	for range n {
 		s, err := r.text()
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
-		names = append(names, s)
+		d, err := r.text()
+		if err != nil {
+			return nil, nil, nil, nil, err
+		}
+		names, types = append(names, s), append(types, d)
 	}
 	if n, err = r.count(); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	lost = map[string]string{}
 	for range n {
 		s, err := r.text()
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 		if lost[s], err = r.text(); err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 	}
-	return names, lost, r.b, nil
+	return names, types, lost, r.b, nil
 }
 
 // loadVars restores saved variables. The data is checked like any input:
 // damaged data gives ErrVars, and the memory limit applies.
 func (vm *VM) loadVars(b []byte) (vars map[string]Value, lost map[string]string, err error) {
-	names, lost, rest, err := varHead(b)
+	names, _, lost, rest, err := varHead(b)
 	if err != nil {
 		return nil, nil, err
 	}

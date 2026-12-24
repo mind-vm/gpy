@@ -86,6 +86,23 @@ type (
 // incompatible version of gpy.
 var ErrVars = vm.ErrVars
 
+// Var describes a saved variable.
+type Var struct {
+	Name string
+	Type string // such as "int" or "list[{id: str, units: int}] (320)"
+}
+
+// DescribeVars lists what is in Result.Vars, by name. It shows names, types
+// and sizes but no values, for a model that has to know what it can use.
+func DescribeVars(vars []byte) ([]Var, error) {
+	names, types, err := vm.VarTypes(vars)
+	out := make([]Var, len(names))
+	for i := range out {
+		out[i] = Var{names[i], types[i]}
+	}
+	return out, err
+}
+
 // ScriptError is an uncaught Python exception.
 type ScriptError struct {
 	Type      string

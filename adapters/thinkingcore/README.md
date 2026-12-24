@@ -18,6 +18,30 @@ import stores
 [d["title"] for d in stores.list() if "EUR" in stores.read(d["id"])]
 ```
 
+## In der Agentenschleife
+
+```go
+lang, err := thinkingcore.NewLanguage(thinkingcore.Config{Pool: pool, Tenant: tenantID, Funcs: thinkingcore.Stores})
+
+loop := agentloop.New(agentloop.Config{
+    Language: lang, // sonst alles wie bisher: Sessions, Steps, Policy, Channel ...
+})
+```
+
+- **Noch nicht veröffentlicht:** `agentloop.Language` gibt es in thinking-core erst auf dem Branch `feat/language`, nicht in v0.16.1.
+- **Variablen bleiben erhalten**, auch nach einem Neustart, denn sie liegen im `state` der Sitzung. Die Schlüssel von `InitialState` werden zu Variablen. Das Modell sieht vor jedem Skript Namen und Typen.
+- **Nach einer Python-Ausnahme** bleibt, was das Skript bis dahin gesetzt hat. Nach einem Limit oder Prüffehler gilt der alte Stand.
+- **`answer(...)`** beendet den Lauf. Freigaben, Wiederholung, Uhr und Zufall kommen wie bei JavaScript aus thinking-core.
+- **Nicht dabei:** `UserOutput`, `ReplyAdapter` und `blocks`. `AnswerCheck` bekommt den `state` als Binärblock, aber die Antwort im Klartext.
+
+Der Test der Schleife braucht einen Checkout mit dem Branch:
+
+```
+cp go.mod /tmp/lang.mod && cp go.sum /tmp/lang.sum
+go mod edit -replace github.com/mind-vm/gpy=$(cd ../.. && pwd) -replace github.com/mind-vm/thinking-core=/pfad/zu/thinking-core /tmp/lang.mod
+go test -modfile=/tmp/lang.mod -mod=mod -tags language .
+```
+
 ## So funktioniert es
 
 Das Skript läuft innerhalb einer Ausführung der thinking-core-Sandbox. Jeder Aufruf geht durch deren Gate, genau wie aus JavaScript: Validierung, Policy, Freigaben, `MaxCalls`, Replay und Events.
@@ -43,7 +67,6 @@ Schreibt ein Modell Dateien aus JavaScript, beendet ein Backtick im Inhalt das T
 
 ## Was fehlt
 
-- `state` zwischen Skripten und `answer()`, also die Einbindung in die Agentenschleife
 - Packs, die Funktionen im Runtime ablegen oder goja-Werte zurückgeben
 - `writeFile`, `editFile`, `readFile`, `exec` und `grep`: Coding-Agenten nutzen sie am häufigsten
 - ein Vergleich ganzer Läufe mit echten Modellen. Beim Schreiben von Dateien zeigte ein [erster Test](bench/write/RESULT.md) keinen Vorteil für Python

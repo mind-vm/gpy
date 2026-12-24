@@ -255,3 +255,47 @@ func BenchmarkKeep(b *testing.B) {
 		}
 	}
 }
+
+func TestDescribeVars(t *testing.T) {
+	p, err := Compile("s.py", `
+import json
+from collections import Counter
+rows = [{"id": "C1", "units": 3, "tags": ["a"]}, {"id": "C2"}]
+by_day = {f"2026-01-{i:02}": i for i in range(1, 32)}
+pair = (1, "a")
+c = Counter("ab")
+none, empty, n = None, [], 1.5
+deep = [[[[[1]]]]]
+s = {1, 2}
+`, CompileOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := p.Run(context.Background(), RunOptions{Keep: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vars, err := DescribeVars(res.Vars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ""
+	for _, v := range vars {
+		got += v.Name + ": " + v.Type + "\n"
+	}
+	const want = `Counter: type
+by_day: dict[str, int] (31)
+c: Counter[str, int] (2)
+deep: list[list[list[list (1)] (1)] (1)] (1)
+empty: empty list
+json: module
+n: float
+none: NoneType
+pair: (int, str)
+rows: list[{id: str, units: int, tags: list[str] (1)}] (2)
+s: set[int] (2)
+`
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}

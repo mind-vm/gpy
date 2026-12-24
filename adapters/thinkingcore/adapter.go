@@ -84,7 +84,8 @@ func New(sb *sandbox.Sandbox, cfg Config) (*Runner, error) {
 		return nil, err
 	}
 	r.call, _ = goja.AssertFunction(v)
-	// Not enumerable, so the sandbox neither lists nor resets it.
+	// Not enumerable, so the sandbox neither lists nor resets it. A later
+	// Runner on the same sandbox replaces it.
 	if err := rt.GlobalObject().DefineDataProperty(entry, rt.ToValue(func(goja.FunctionCall) goja.Value {
 		if r.run != nil && r.run.exec != nil {
 			f := r.run.exec
@@ -92,7 +93,7 @@ func New(sb *sandbox.Sandbox, cfg Config) (*Runner, error) {
 			f()
 		}
 		return goja.Undefined()
-	}), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE); err != nil {
+	}), goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_FALSE); err != nil {
 		return nil, err
 	}
 
@@ -302,6 +303,14 @@ type Options struct {
 // suspension, pass the answers with Sandbox.SetResolutions and run the same
 // script again.
 func (r *Runner) Run(ctx context.Context, name, src string, opt Options) (*gpy.Result, error) {
+	res, _, err := r.execute(ctx, name, src, opt, false)
+	return res, err
+}
+
+// execute runs a script. In a turn of the agent loop the sandbox decides the
+// clock and the seed, which it stores for a script that runs again, and takes
+// the output as its log.
+func (r *Runner) execute(ctx context.Context, name, src string, opt Options, turn bool) (*gpy.Result, string, error) {
 	if opt.Now.IsZero() {
 		opt.Now = time.Now()
 	}
@@ -314,20 +323,44 @@ func (r *Runner) Run(ctx context.Context, name, src string, opt Options) (*gpy.R
 	defer func() { r.run = nil }()
 	r.run.exec = func() {
 		ran = true
+		if turn {
+			opt.Now = time.UnixMilli(r.js("Date", "now").ToInteger()).UTC()
+			opt.Seed = uint64(r.js("Math", "random").ToFloat() * (1 << 53))
+		}
 		res, err = r.cfg.Pool.Run(pyCtx, gpy.Job{Tenant: r.cfg.Tenant, Name: name, Source: src, Check: true, RunOptions: gpy.RunOptions{
 			Limits: r.cfg.Limits, Inputs: opt.Inputs, Keep: opt.Keep, Vars: opt.Vars, Host: r.host, Seed: &opt.Seed, Now: func() time.Time { return opt.Now }}})
 		if r.run.halted != nil {
 			panic(r.run.halted) // continue to stop the sandbox
 		}
+		if out := strings.TrimRight(res.Output, "\n"); turn && out != "" {
+			r.js("", "log", r.sb.Runtime().ToValue(out))
+		}
 	}
-	_, _, execErr := r.sb.ExecuteTurnContext(ctx, entry+"()", nil)
+	logs, _, execErr := r.sb.ExecuteTurnContext(ctx, entry+"()", nil)
 	if execErr != nil {
-		return res, execErr
+		return res, logs, execErr
 	}
 	if !ran {
-		return res, errors.New("thinkingcore: the sandbox did not run the script")
+		return res, logs, errors.New("thinkingcore: the sandbox did not run the script")
 	}
-	return res, err
+	return res, logs, err
+}
+
+// js calls a function of the sandbox itself, such as Date.now.
+func (r *Runner) js(object, name string, args ...goja.Value) goja.Value {
+	o := r.sb.Runtime().GlobalObject()
+	if object != "" {
+		o = o.Get(object).ToObject(r.sb.Runtime())
+	}
+	fn, ok := goja.AssertFunction(o.Get(name))
+	if !ok {
+		panic(fmt.Errorf("thinkingcore: the sandbox has no %s.%s", object, name))
+	}
+	v, err := fn(o, args...)
+	if err != nil {
+		panic(err)
+	}
+	return v
 }
 
 // Prompt describes the functions to a model, as Python stubs.
@@ -335,9 +368,9 @@ func (r *Runner) Prompt() string {
 	var b strings.Builder
 	last := ""
 	for _, f := range r.cfg.Funcs {
-		module, _ := splitName(f.Name)
+		module, name := splitName(f.Name)
 		if module != last && module != "" {
-			fmt.Fprintf(&b, "# import %s\n", module)
+			fmt.Fprintf(&b, "# import %s, then call %s.%s(...)\n", module, module, name)
 		}
 		last = module
 		sig := strings.TrimSuffix(strings.TrimSpace(f.Signature), ":")
