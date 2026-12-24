@@ -999,6 +999,7 @@ func init() {
 	initSetMethods()
 	initNumberMethods()
 	initBytesMethods()
+	initBytearray()
 	initDequeMethods()
 }
 

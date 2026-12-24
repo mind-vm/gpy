@@ -296,7 +296,7 @@ func (vm *VM) binaryNI(op syntax.Op, a, b Value) (Value, error) {
 				if err := vm.reserve(int64(len(x.b) + len(y.b))); err != nil {
 					return None, err
 				}
-				return vm.bytes(append(append(make([]byte, 0, len(x.b)+len(y.b)), x.b...), y.b...)), nil
+				return x.like(vm.bytes(append(append(make([]byte, 0, len(x.b)+len(y.b)), x.b...), y.b...))), nil
 			}
 		}
 	case syntax.Mul:
@@ -419,7 +419,7 @@ func (vm *VM) repeat(s, n Value) (Value, bool, error) {
 	case *Str:
 		return vm.str(strings.Repeat(o.s, int(k))), true, nil
 	case *Bytes:
-		return vm.bytes([]byte(strings.Repeat(string(o.b), int(k)))), true, nil
+		return o.like(vm.bytes([]byte(strings.Repeat(string(o.b), int(k))))), true, nil
 	case *List:
 		return vm.list(repeatVals(o.items, int(k))), true, nil
 	case *Tuple:
@@ -707,6 +707,21 @@ func (vm *VM) inplace(op syntax.Op, a, b Value) (Value, error) {
 			v, _, err := vm.repeat(a, b)
 			if err == nil {
 				x.items = v.ref.(*List).items
+			}
+			return a, err
+		}
+	case *Bytes:
+		if x.mut && op == syntax.Add {
+			y, ok := b.ref.(*Bytes)
+			if !ok {
+				return None, vm.raise(excTypeError, "can't concat %s to bytearray", typeName(b))
+			}
+			return a, x.splice(vm, len(x.b), len(x.b), y.b)
+		}
+		if x.mut && op == syntax.Mul && isIntLike(b) {
+			v, _, err := vm.repeat(a, b)
+			if err == nil {
+				x.b = v.ref.(*Bytes).b
 			}
 			return a, err
 		}

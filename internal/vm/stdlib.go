@@ -31,6 +31,7 @@ func initTyping() {
 		"List": clsList, "Dict": clsDict, "Set": clsSet, "FrozenSet": clsFrozenSet, "Tuple": clsTuple, "Type": clsType,
 		"DefaultDict": clsDefaultDict, "Deque": clsDeque, "Counter": clsCounter, "Text": clsStr,
 		"Self": nil, "NoReturn": nil, "Never": nil, "TypeAlias": nil, "TypeGuard": nil, "Required": nil, "NotRequired": nil, "ReadOnly": nil,
+		"IO": nil, "TextIO": nil, "BinaryIO": nil, "Awaitable": nil, "ContextManager": nil, "Reversible": nil, "SupportsInt": nil, "SupportsFloat": nil, "SupportsIndex": nil,
 	}
 	vals := map[string]Value{"Generic": obj(clsGeneric), "Protocol": obj(clsProtocol), "TypedDict": obj(clsTypedDict),
 		"NamedTuple": obj(typingNamedTuple), "TYPE_CHECKING": False}
@@ -1944,7 +1945,7 @@ func initRandom() {
 		}
 		return vm.items(v)
 	}
-	shared("random", map[string]NativeFn{
+	fns := map[string]NativeFn{
 		"random": func(vm *VM, a []Value, kw KW) (Value, error) { return Float(vm.rand().Float64()), nil },
 		"seed": func(vm *VM, a []Value, kw KW) (Value, error) {
 			if len(a) == 0 || a[0].isNone() {
@@ -2145,7 +2146,9 @@ func initRandom() {
 			}
 			return vm.bigInt(below(vm, new(big.Int).Lsh(big.NewInt(1), uint(k)))), nil
 		}, "getrandbits"),
-	}, nil)
+	}
+	initRandomClass(fns)
+	shared("random", fns, map[string]Value{"Random": obj(clsRandom)})
 }
 
 func normal(vm *VM, a []Value, kw KW) (Value, error) {
@@ -2331,6 +2334,14 @@ func (vm *VM) copyValue(v Value, deep bool, memo map[Object]Value) (Value, error
 		return vm.copyValue(x, true, memo)
 	}
 	switch o := v.ref.(type) {
+	case *Bytes:
+		if !o.mut {
+			return v, nil
+		}
+		b, err := vm.byteSeq(v)
+		n := o.like(vm.bytes(b))
+		memo[o] = n
+		return n, err
 	case *List:
 		n := vm.list(nil).ref.(*List)
 		memo[o] = obj(n)

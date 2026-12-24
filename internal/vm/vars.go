@@ -236,6 +236,16 @@ func (w *varWriter) value(v Value) error {
 		return nil
 	case *Class, *Native, *Func:
 		return w.imported(v)
+	case *Instance:
+		// Of a class from a builtin module, such as Fraction or BytesIO.
+		if o.exc != nil || o.data.ref != nil || o.cls.enum != nil || o.cls.module == "__main__" || !HasModule(o.cls.module) {
+			break
+		}
+		id, done, err := w.seen(o)
+		if done || err != nil {
+			return err
+		}
+		return w.container(o, id)
 	case *Bytes, *List, *Tuple, *Set, *Dict, *Deque:
 		id, done, err := w.seen(o)
 		if done || err != nil {
@@ -248,11 +258,30 @@ func (w *varWriter) value(v Value) error {
 
 func (w *varWriter) container(o Object, id int) error {
 	switch o := o.(type) {
+	case *Instance:
+		w.b = append(w.b, 'p')
+		if err := w.imported(obj(o.cls)); err != nil {
+			return errKeep(o.cls.name)
+		}
+		w.b = binary.AppendUvarint(w.b, uint64(len(o.shape.names)))
+		for i, n := range o.shape.names {
+			w.b = putStr(w.b, n)
+			if o.slots[i].ref == nil {
+				return errKeep(o.cls.name)
+			}
+			if err := w.value(o.slots[i]); err != nil {
+				return err
+			}
+		}
 	case *Bytes:
 		if len(o.b) > w.max-len(w.b) {
 			return errKeep("too large")
 		}
-		w.b = putStr(append(w.b, 'y'), string(o.b))
+		tag := byte('y')
+		if o.mut {
+			tag = 'Y'
+		}
+		w.b = putStr(append(w.b, tag), string(o.b))
 	case *List:
 		return w.items('l', o.items)
 	case *Tuple:
@@ -788,12 +817,44 @@ func (r *varReader) value() (Value, error) {
 		}
 		v, _ := m.get(n)
 		return v, nil
-	case 'y':
+	case 'p':
+		id := len(r.objs)
+		start(Value{})
+		c, err := item()
+		if err != nil {
+			return None, err
+		}
+		cls, ok := c.ref.(*Class)
+		if !ok || !cls.user || cls.module == "__main__" || cls.exc || cls.enum != nil {
+			return None, ErrVars
+		}
+		v := vm.newInstance(cls)
+		defer vm.pin(v)()
+		r.objs[id] = v
+		n, err := r.count()
+		if err != nil || n > 100 {
+			return None, ErrVars
+		}
+		for range n {
+			name, err := r.text()
+			if err != nil {
+				return None, err
+			}
+			x, err := item()
+			if err != nil {
+				return None, err
+			}
+			vm.setSlot(v.ref.(*Instance), name, x)
+		}
+		return v, nil
+	case 'y', 'Y':
 		s, err := r.str()
 		if err != nil {
 			return None, err
 		}
-		return start(vm.bytes([]byte(s))), nil
+		v := vm.bytes([]byte(s))
+		v.ref.(*Bytes).mut = tag == 'Y'
+		return start(v), nil
 	case 'l', 'u':
 		n, err := r.count()
 		if err != nil {

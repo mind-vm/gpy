@@ -70,7 +70,25 @@ var (
 	excUserWarning    = excClass("UserWarning", excWarning)
 	excDeprecation    = excClass("DeprecationWarning", excWarning)
 	excRuntimeWarning = excClass("RuntimeWarning", excWarning)
+	excIndentation    = excClass("IndentationError", excSyntaxError)
 )
+
+// Known by name only, for except clauses and own raises.
+func init() {
+	for base, names := range map[*Class][]string{
+		excOSError:     {"BlockingIOError", "ChildProcessError", "InterruptedError", "IsADirectoryError", "NotADirectoryError", "ProcessLookupError"},
+		excConnection:  {"BrokenPipeError", "ConnectionAbortedError", "ConnectionRefusedError", "ConnectionResetError"},
+		excWarning:     {"BytesWarning", "EncodingWarning", "FutureWarning", "ImportWarning", "PendingDeprecationWarning", "ResourceWarning", "SyntaxWarning", "UnicodeWarning"},
+		excIndentation: {"TabError"},
+		excUnicode:     {"UnicodeTranslateError"},
+	} {
+		for _, n := range names {
+			c := excClass(n, base)
+			c.new = excNew
+			builtins[n] = obj(c)
+		}
+	}
+}
 
 func excNew(vm *VM, cls *Class, a []Value, kw KW) (Value, error) {
 	if len(kw.names) > 0 && !(cls.isSub(excImportError) || cls.isSub(excAttributeError) || cls.isSub(excNameError)) {

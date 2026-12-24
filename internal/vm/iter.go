@@ -886,7 +886,7 @@ func (vm *VM) getItem(c, k Value) (Value, error) {
 			for i := range b {
 				b[i] = o.b[st+i*step]
 			}
-			return vm.bytes(b), nil
+			return o.like(vm.bytes(b)), nil
 		}
 		i, err := vm.seqIndex(k, len(o.b), "index")
 		if err != nil {
@@ -1031,6 +1031,10 @@ func (vm *VM) setItem(c, k, v Value) error {
 		return nil
 	case *Dict:
 		return o.set(vm, k, v)
+	case *Bytes:
+		if o.mut {
+			return o.setItem(vm, k, v)
+		}
 	case setter:
 		return o.setItem(vm, k, v)
 	case *Instance:
@@ -1120,6 +1124,10 @@ func (vm *VM) delItem(c, k Value) error {
 			return vm.raiseArgs(excKeyError, k)
 		}
 		return err
+	case *Bytes:
+		if o.mut {
+			return o.setItem(vm, k, Value{})
+		}
 	case setter:
 		return o.setItem(vm, k, Value{})
 	case *Instance:

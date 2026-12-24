@@ -1360,7 +1360,7 @@ func (vm *VM) matchClass(subj, cls Value, desc *Tuple) (Value, bool, error) {
 	out := make([]Value, 0, npos+len(desc.items)-1)
 	if npos > 0 {
 		switch c {
-		case clsInt, clsStr, clsFloat, clsBool, clsBytes, clsList, clsTuple, clsDict, clsSet, clsFrozenSet:
+		case clsInt, clsStr, clsFloat, clsBool, clsBytes, clsBytearray, clsList, clsTuple, clsDict, clsSet, clsFrozenSet:
 			if npos > 1 {
 				return None, false, vm.raise(excTypeError, "%s() accepts 1 positional sub-pattern (%d given)", c.name, npos)
 			}

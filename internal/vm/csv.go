@@ -793,7 +793,7 @@ func init() {
 		f.closed, f.b, f.pos = true, nil, 0
 		return None, nil
 	})
-	shared("io", nil, map[string]Value{"StringIO": obj(clsStringIO)})
+	shared("_io", nil, map[string]Value{"StringIO": obj(clsStringIO)})
 
 	// ---- _csv ----
 	dialect := func(vm *VM, a []Value, kw KW) (*csvDialect, error) {
