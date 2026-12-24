@@ -48,6 +48,7 @@ type checker struct {
 	seen    map[string]bool
 	ignore  map[int32]bool
 	quiet   int
+	guarded int // try blocks with handlers around the current code
 	globals *scope
 	star    bool
 }
@@ -59,6 +60,7 @@ type binding struct {
 	t      *typ // nil: not known yet
 	decl   *typ // declared type
 	assign int
+	shared bool // set by a function through global or nonlocal
 }
 
 type scope struct {
@@ -79,7 +81,7 @@ func Check(m *syntax.Module, env Env) []Diagnostic {
 	syntax.Walk(m.Body, func(s syntax.Stmt) { // functions may create globals
 		if g, ok := s.(*syntax.Global); ok {
 			for _, n := range g.Names {
-				c.globals.names[n] = &binding{pos: g.Pos, kind: "global", assign: 2, used: true}
+				c.globals.names[n] = &binding{pos: g.Pos, kind: "global", assign: 2, used: true, shared: true}
 			}
 		}
 	})
@@ -97,6 +99,8 @@ func Check(m *syntax.Module, env Env) []Diagnostic {
 }
 
 func (c *checker) report(p syntax.Pos, err bool, code, f string, a ...any) {
+	// In a try block a failure may be what the script expects.
+	err = err && c.guarded == 0
 	if c.quiet > 0 || c.ignore[p.Line] {
 		return
 	}
@@ -152,6 +156,19 @@ func (c *checker) bindTarget(s *scope, x syntax.Expr, kind string) {
 
 // collect records every name bound directly in a scope.
 func (c *checker) collect(s *scope, body []syntax.Stmt) {
+	if s.kind == "func" {
+		defer func() {
+			syntax.Walk(body, func(st syntax.Stmt) {
+				if x, ok := st.(*syntax.Nonlocal); ok {
+					for _, n := range x.Names {
+						if b := s.names[n]; b != nil {
+							b.shared = true
+						}
+					}
+				}
+			})
+		}()
+	}
 	for _, st := range body {
 		switch st := st.(type) {
 		case *syntax.Global:
@@ -419,10 +436,13 @@ func (c *checker) load(s *scope, x *syntax.Name) *typ {
 		if b.decl != nil && b.t == nil {
 			return b.decl
 		}
-		if b.t != nil {
-			return b.t
+		switch {
+		case b.t == nil, b.shared && b.t.k == kNone:
+			return tAny
+		case b.shared:
+			return soften(b.t)
 		}
-		return tAny
+		return b.t
 	}
 	for _, n := range c.env.Names { // these replace host functions
 		if n == x.ID {
@@ -430,7 +450,7 @@ func (c *checker) load(s *scope, x *syntax.Name) *typ {
 		}
 	}
 	if f := c.env.Funcs[x.ID]; f != nil {
-		return &typ{k: kFunc, fn: c.signature(c.globals, f, nil)}
+		return c.hostFunc(f)
 	}
 	if builtinNames[x.ID] {
 		if vm.Unavailable(x.ID) {

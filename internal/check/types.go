@@ -31,6 +31,7 @@ type typ struct {
 	elts []*typ
 	vary bool
 	decl bool // a union written as an annotation, not inferred from the code
+	soft bool // seen in the code, but other code may have changed it meanwhile
 	fn   *function
 	cls  *class
 }
@@ -44,6 +45,7 @@ type function struct {
 	kwarg  bool
 	ret    *typ
 	bound  bool // skip the first parameter
+	host   bool // of the application, which checks its arguments itself
 }
 
 type param struct {
@@ -82,16 +84,34 @@ func dict(k, v *typ) *typ  { return &typ{k: kDict, elts: []*typ{plain(k), plain(
 func tuple(e ...*typ) *typ { return &typ{k: kTuple, elts: e} }
 func inst(c *class) *typ   { return &typ{k: kInst, cls: c} }
 
-// guessed reports whether t is a union the checker put together itself. The
-// value has one of the types, but the code usually knows which: a finding
-// about one of them is no reason to refuse the script.
-func (t *typ) guessed() bool { return t.k == kUnion && !t.decl }
+// guessed reports whether a finding about t is no reason to refuse the
+// script. That is so for a union the checker put together itself, as the code
+// usually knows which type it has, and for what may have changed.
+func (t *typ) guessed() bool { return t.soft || t.k == kUnion && !t.decl }
 
-// plain is the type of the elements of a container. For {"id": "a", "n": 1}
-// nothing is known about a value without knowing its key.
+// plain is the type of the elements of a container seen in the code. For
+// {"id": "a", "n": 1} nothing is known about a value without knowing its key,
+// and any function that gets the container may put something else into it.
 func plain(t *typ) *typ {
-	if t.guessed() {
+	if t.k == kUnion && !t.decl {
 		return tAny
+	}
+	return soften(t)
+}
+
+func soften(t *typ) *typ {
+	if t.soft || t.k == kAny {
+		return t
+	}
+	s := *t
+	s.soft = true
+	return &s
+}
+
+// after is the type of a result that depends on operands.
+func after(t *typ, operands ...*typ) *typ {
+	if slices.ContainsFunc(operands, func(o *typ) bool { return o.soft }) {
+		return soften(t)
 	}
 	return t
 }
@@ -166,6 +186,7 @@ func join(ts ...*typ) *typ {
 	if len(ts) > 0 && ts[0].k == kUnion && !slices.ContainsFunc(ts, func(t *typ) bool { return !same(t, ts[0]) }) {
 		return ts[0]
 	}
+	soft := slices.ContainsFunc(ts, func(t *typ) bool { return t.soft })
 	var out []*typ
 	for _, t := range ts {
 		parts := []*typ{t}
@@ -197,9 +218,12 @@ func join(ts ...*typ) *typ {
 	case 0:
 		return tAny
 	case 1:
+		if soft {
+			return soften(out[0])
+		}
 		return out[0]
 	}
-	return &typ{k: kUnion, elts: out}
+	return &typ{k: kUnion, elts: out, soft: soft}
 }
 
 func declared(t *typ) *typ {
@@ -228,11 +252,11 @@ func without(t *typ, drop func(*typ) bool) *typ {
 	if len(out) == 0 {
 		return tAny
 	}
-	if u := join(out...); u.k == kUnion && t.decl {
-		return declared(u)
-	} else {
-		return u
+	u := join(out...)
+	if t.decl {
+		u = declared(u)
 	}
+	return after(u, t)
 }
 
 func isNone(t *typ) bool { return t.k == kNone }

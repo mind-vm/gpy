@@ -96,12 +96,12 @@ func (c *checker) annotation(s *scope, x syntax.Expr) *typ {
 		}
 		switch name {
 		case "list", "List":
-			return list(ts[0])
+			return &typ{k: kList, elts: ts[:1]}
 		case "set", "Set":
-			return set(ts[0])
+			return &typ{k: kSet, elts: ts[:1]}
 		case "dict", "Dict":
 			if len(ts) == 2 {
-				return dict(ts[0], ts[1])
+				return &typ{k: kDict, elts: ts}
 			}
 		case "tuple", "Tuple":
 			if len(args) == 2 {
@@ -127,6 +127,12 @@ func (c *checker) quietly(f func() *typ) *typ {
 	c.quiet++
 	defer func() { c.quiet-- }()
 	return f()
+}
+
+func (c *checker) hostFunc(f *syntax.FunctionDef) *typ {
+	fn := c.signature(c.globals, f, nil)
+	fn.host = true
+	return &typ{k: kFunc, fn: fn}
 }
 
 func (c *checker) signature(s *scope, f *syntax.FunctionDef, cls *class) *function {
@@ -251,7 +257,7 @@ func (c *checker) stmt(s *scope, st syntax.Stmt) bool {
 		if st.Val != nil {
 			v := c.expr(s, st.Val)
 			if n, ok := st.Target.(*syntax.Name); ok && !assignable(t, v) && !c.isField(st.Val) {
-				c.clash(st.Val.Position(), []*typ{v}, "assignment-type", "cannot assign %s to '%s' of type %s", v, n.ID, t)
+				c.warn(st.Val.Position(), "assignment-type", "cannot assign %s to '%s' of type %s", v, n.ID, t)
 			}
 			if n, ok := st.Target.(*syntax.Name); ok {
 				if b := s.names[n.ID]; b != nil {
@@ -273,7 +279,7 @@ func (c *checker) stmt(s *scope, st syntax.Stmt) bool {
 			f = f.parent
 		}
 		if f != nil && f.fn.ret != nil && !f.yields && !assignable(f.fn.ret, t) {
-			c.clash(p, []*typ{t}, "return-type", "%s() should return %s, not %s", f.fn.name, f.fn.ret, t)
+			c.warn(p, "return-type", "%s() should return %s, not %s", f.fn.name, f.fn.ret, t)
 		}
 		return true
 	case *syntax.Raise:
@@ -368,7 +374,13 @@ func (c *checker) stmt(s *scope, st syntax.Stmt) bool {
 		c.block(s, st.Body) // an exit method may swallow exceptions
 	case *syntax.Try:
 		before := s.snapshot()
+		if len(st.Handlers) > 0 {
+			c.guarded++
+		}
 		d := c.block(s, st.Body)
+		if len(st.Handlers) > 0 {
+			c.guarded--
+		}
 		body := s.snapshot()
 		if !d {
 			d = c.block(s, st.Else)
@@ -592,7 +604,7 @@ func (c *checker) set(s *scope, n string, t *typ) {
 		}
 		return
 	}
-	if b.decl != nil && (t.k == kAny || b.decl.k != kUnion) {
+	if b.decl != nil && (t.k == kAny || b.decl.k != kUnion && assignable(b.decl, t)) {
 		t = b.decl
 	}
 	b.t = t
@@ -605,7 +617,7 @@ func (c *checker) assign(s *scope, x syntax.Expr, t *typ) {
 	switch x := x.(type) {
 	case *syntax.Name:
 		if b := s.names[x.ID]; b != nil && b.decl != nil && !assignable(b.decl, t) {
-			c.clash(x.Pos, []*typ{t}, "assignment-type", "cannot assign %s to '%s' of type %s", t, x.ID, b.decl)
+			c.warn(x.Pos, "assignment-type", "cannot assign %s to '%s' of type %s", t, x.ID, b.decl)
 		}
 		c.set(s, x.ID, t)
 	case *syntax.Tuple, *syntax.List:
@@ -742,7 +754,7 @@ func (c *checker) importFrom(s *scope, st *syntax.ImportFrom) {
 		}
 		t := tAny
 		if f := c.env.Modules[st.Module][n.Name]; f != nil {
-			t = &typ{k: kFunc, fn: c.signature(c.globals, f, nil)}
+			t = c.hostFunc(f)
 		}
 		c.set(s, as, t)
 	}
@@ -802,7 +814,7 @@ func (c *checker) function(s *scope, f *syntax.FunctionDef, cls *class) *typ {
 		if p.Default != nil && p.Ann != nil {
 			t := c.quietly(func() *typ { return c.expr(s, p.Default) })
 			if !assignable(fn.params[i].t, t) {
-				c.err(p.Default.Position(), "assignment-type", "default of '%s' is %s, expected %s", p.Name, t, fn.params[i].t)
+				c.warn(p.Default.Position(), "assignment-type", "default of '%s' is %s, expected %s", p.Name, t, fn.params[i].t)
 			}
 		}
 	}
@@ -842,7 +854,7 @@ func (c *checker) function(s *scope, f *syntax.FunctionDef, cls *class) *typ {
 		end := c.block(in, f.Body)
 		saved.restore()
 		if !end && fn.ret != nil && !in.yields && !assignable(fn.ret, tNone) && !isStub(f.Body) && !abstract(f) {
-			c.err(f.Pos, "return-type", "%s() should return %s, but can reach the end without return", f.Name, fn.ret)
+			c.warn(f.Pos, "return-type", "%s() should return %s, but can reach the end without return", f.Name, fn.ret)
 		}
 		c.finish(in)
 	})
@@ -1630,7 +1642,7 @@ func (c *checker) binop(pos syntax.Pos, op syntax.Op, l, r *typ, inplace bool) *
 			out = append(out, t)
 		}
 	}
-	return join(out...)
+	return after(join(out...), l, r)
 }
 
 func binType(op syntax.Op, a, b *typ, inplace bool) (*typ, bool) {
@@ -1758,7 +1770,7 @@ func (c *checker) attribute(s *scope, x *syntax.Attribute) *typ {
 		}
 		out = append(out, t)
 	}
-	return join(out...)
+	return after(join(out...), o)
 }
 
 func (c *checker) attrOf(x *syntax.Attribute, whole, p *typ) *typ {
@@ -1772,7 +1784,7 @@ func (c *checker) attrOf(x *syntax.Attribute, whole, p *typ) *typ {
 		return nil
 	case kModule:
 		if f := c.env.Modules[p.name][x.Name]; f != nil {
-			return &typ{k: kFunc, fn: c.signature(c.globals, f, nil)}
+			return c.hostFunc(f)
 		}
 		names, ok := c.moduleNames(p.name)
 		if ok && !names[x.Name] && !strings.HasPrefix(x.Name, "__") && !vm.HasModule(p.name+"."+x.Name) && (c.env.Local == nil || c.env.Local(p.name+"."+x.Name) == nil) {
@@ -1781,7 +1793,13 @@ func (c *checker) attrOf(x *syntax.Attribute, whole, p *typ) *typ {
 		return tAny
 	case kInst:
 		if t, ok := p.cls.find(x.Name); ok {
-			return t
+			switch {
+			case t.k == kNone, t.k == kFunc && t.fn.name == "<lambda>":
+				return tAny // None is mostly a placeholder
+			case t.k == kFunc, t.k == kClass:
+				return t
+			}
+			return soften(t)
 		}
 		if p.cls.enum || p.cls.isOpaque() || p.cls.extended || strings.HasPrefix(x.Name, "__") {
 			return tAny
@@ -2001,7 +2019,8 @@ func (c *checker) arguments(x *syntax.Call, f *function, args, kw []*typ, star b
 	check := func(p syntax.Pos, i int, t *typ) {
 		given[i] = true
 		if !assignable(params[i].t, t) {
-			c.clash(p, []*typ{t}, "argument-type", "argument '%s' of %s() must be %s, not %s", params[i].name, f.name, params[i].t, t)
+			// Python does not enforce the annotations of the script itself.
+			c.report(p, f.host && !t.guessed(), "argument-type", "argument '%s' of %s() must be %s, not %s", params[i].name, f.name, params[i].t, t)
 		}
 	}
 	for i, t := range args {

@@ -323,3 +323,61 @@ func TestCheckModuleNames(t *testing.T) {
 		}
 	}
 }
+
+// Scripts that run in CPython although something about them looks wrong. The
+// .out files hold its output.
+func TestCheckAccepts(t *testing.T) {
+	files, _ := filepath.Glob("testdata/check/*.py")
+	if len(files) < 10 {
+		t.Fatal(files)
+	}
+	for _, f := range files {
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := os.ReadFile(strings.TrimSuffix(f, ".py") + ".out")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range gpy.Check(f, string(src), gpy.CheckOptions{}) {
+			if d.Error {
+				t.Error(d)
+			}
+		}
+		if res, err := run(t, string(src), gpy.RunOptions{}); err != nil || res.Output != string(want) {
+			t.Errorf("%s: %v\n%s", f, err, res.Output)
+		}
+	}
+}
+
+// What cannot work stays an error, so that the model learns of it before
+// anything has happened.
+func TestCheckErrors(t *testing.T) {
+	h := gpy.NewHost()
+	must(t, h.Func("def rows(limit: int = 10) -> list[dict]", func(int) []int { return nil }))
+	for src, code := range map[string]string{
+		"'a' + 1":                                        "operator",
+		"rows(limit='x')":                                "argument-type",
+		"rows(5, 6)":                                     "argument-count",
+		"for r in rows():\n    r.title":                  "attribute",
+		"n = 5\nn.append(1)":                             "attribute",
+		"x = [1]\nx.push(2)":                             "attribute",
+		"totl = 1\nprint(total)":                         "undefined-name",
+		"def f(a, b): pass\nf(1)":                        "argument-count",
+		"import json\njson.parse('1')":                   "attribute",
+		"import numpy":                                   "unknown-module",
+		"open('x')":                                      "unsupported",
+		"try:\n    rows()\nfinally:\n    len(5)":         "argument-type",
+		"try:\n    rows()\nexcept KeyError:\n    len(5)": "argument-type",
+	} {
+		d := gpy.Check("t.py", src, gpy.CheckOptions{Host: h})
+		found := false
+		for _, x := range d {
+			found = found || x.Error && x.Code == code
+		}
+		if !found {
+			t.Errorf("%q: want error %s, got %v", src, code, d)
+		}
+	}
+}
