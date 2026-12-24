@@ -192,3 +192,111 @@ func inTry(lines []string, i int) bool {
 	}
 	return false
 }
+
+// Ordinary scripts about which the checker cannot know enough must run. The
+// finding about a guessed type is a warning at most.
+func TestCheckGuesses(t *testing.T) {
+	src := `best = None
+for i in [3, 1, 2]:
+    if best is None or i > best[0]:
+        best = (i, str(i))
+print(best[0], best[1].upper())
+
+best_day, best_total = None, -1
+for d, t in {"a": 3}.items():
+    if t > best_total:
+        best_day, best_total = d, t
+print(best_day.upper(), best_total + 1)
+
+P = {"a": 1, "b": "x", "c": [1, 2], "d": None, "e": {"f": 2}}
+print(P["a"] + 1, P["b"].upper(), P["c"][0], P["e"]["f"], len(P["c"]))
+for x in P["c"]:
+    print(x)
+print(sorted(P["c"]), sum(P["c"]), max(P["a"], 3))
+
+found = False
+item = None
+for x in [{"id": 1}]:
+    if x["id"] == 1:
+        item = x
+        found = True
+if found:
+    print(item["id"] + 1)
+print(item.get("id"))
+
+class Node:
+    def __init__(self, v):
+        self.v = v
+        self.next = None
+a, b = Node(1), Node(2)
+a.next = b
+print(a.next.v + 1)
+import re
+print(re.match(r"\d+", "12a").group())
+stats = {"count": 0, "names": [], "last": None}
+stats["count"] += 1
+stats["names"].append("x")
+stats["last"] = "2026"
+print(stats["last"][:2], stats["names"][0] + "y")
+
+import heapq
+from collections import deque
+q = [(0, "a", None)]
+heapq.heappush(q, (1, "b", {"k": 1}))
+while q:
+    t, name, data = heapq.heappop(q)
+    if data:
+        print(t + 1, data["k"] + 1)
+d = deque([(1, "x")])
+n, s = d.popleft()
+print(n + 1, s + "y")
+
+events = [{"kind": "buy", "n": 5, "price": 10}, {"kind": "sell", "n": 2, "price": 12}]
+print(sum(e["n"] * e["price"] for e in events))
+for e in events:
+    e["total"] = e["n"] * e["price"]
+print(events[0]["total"] + 1)
+
+def find(xs, k):
+    for x in xs:
+        if x["id"] == k:
+            return x
+print(find([{"id": 1, "v": 2}], 1)["v"] + 1)
+def calc(a, mode="x"):
+    if mode == "x":
+        return a * 2
+    return "none"
+print(calc(2) + 1)
+
+rows = [("a", 3, 1.5), ("b", 4, 2.5)]
+print(sum(r[1] * r[2] for r in rows))
+for row in rows:
+    row = list(row)
+    print(row[1] + 1)
+lots = [[5, "x"]]
+lots[0][0] -= 1
+print(lots[0][0] * 2)
+
+busy = {"A": None, "B": None}
+for t in "AB":
+    if busy[t] is None:
+        busy[t] = ["x", 2]
+    busy[t][1] -= 1
+print(busy["A"][1])
+`
+	for _, d := range gpy.Check("t.py", src, gpy.CheckOptions{}) {
+		if d.Error {
+			t.Error(d)
+		}
+	}
+	run(t, src, gpy.RunOptions{})
+	d := gpy.Check("t.py", "import random\nv = 'a' if random.random() < 0.5 else 5\nv + 1", gpy.CheckOptions{})
+	if len(d) != 1 || d[0].Error || d[0].Code != "operator" {
+		t.Errorf("got %v, want a warning", d)
+	}
+	// With an annotation it is an error.
+	d = gpy.Check("t.py", "def f(v: int | str) -> None:\n    v + 1\ndef g(v: dict | None) -> None:\n    v['a']", gpy.CheckOptions{})
+	if len(d) != 2 || !d[0].Error || !d[1].Error {
+		t.Errorf("got %v, want two errors", d)
+	}
+}

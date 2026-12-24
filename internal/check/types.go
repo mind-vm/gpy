@@ -1,6 +1,7 @@
 package check
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/mind-vm/gpy/internal/syntax"
@@ -29,6 +30,7 @@ type typ struct {
 	name string // basic type or module
 	elts []*typ
 	vary bool
+	decl bool // a union written as an annotation, not inferred from the code
 	fn   *function
 	cls  *class
 }
@@ -74,11 +76,25 @@ var (
 )
 
 func basic(n string) *typ  { return &typ{k: kBasic, name: n} }
-func list(e *typ) *typ     { return &typ{k: kList, elts: []*typ{e}} }
-func set(e *typ) *typ      { return &typ{k: kSet, elts: []*typ{e}} }
-func dict(k, v *typ) *typ  { return &typ{k: kDict, elts: []*typ{k, v}} }
+func list(e *typ) *typ     { return &typ{k: kList, elts: []*typ{plain(e)}} }
+func set(e *typ) *typ      { return &typ{k: kSet, elts: []*typ{plain(e)}} }
+func dict(k, v *typ) *typ  { return &typ{k: kDict, elts: []*typ{plain(k), plain(v)}} }
 func tuple(e ...*typ) *typ { return &typ{k: kTuple, elts: e} }
 func inst(c *class) *typ   { return &typ{k: kInst, cls: c} }
+
+// guessed reports whether t is a union the checker put together itself. The
+// value has one of the types, but the code usually knows which: a finding
+// about one of them is no reason to refuse the script.
+func (t *typ) guessed() bool { return t.k == kUnion && !t.decl }
+
+// plain is the type of the elements of a container. For {"id": "a", "n": 1}
+// nothing is known about a value without knowing its key.
+func plain(t *typ) *typ {
+	if t.guessed() {
+		return tAny
+	}
+	return t
+}
 
 func (t *typ) String() string {
 	names := func(sep string) string {
@@ -144,8 +160,12 @@ func depth(t *typ) int {
 	return d + 1
 }
 
-// join returns the union of types. Any absorbs everything.
+// join returns the union of types. Any absorbs everything. The same declared
+// union again stays declared.
 func join(ts ...*typ) *typ {
+	if len(ts) > 0 && ts[0].k == kUnion && !slices.ContainsFunc(ts, func(t *typ) bool { return !same(t, ts[0]) }) {
+		return ts[0]
+	}
 	var out []*typ
 	for _, t := range ts {
 		parts := []*typ{t}
@@ -182,6 +202,15 @@ func join(ts ...*typ) *typ {
 	return &typ{k: kUnion, elts: out}
 }
 
+func declared(t *typ) *typ {
+	if t.k != kUnion {
+		return t
+	}
+	d := *t
+	d.decl = true
+	return &d
+}
+
 func parts(t *typ) []*typ {
 	if t.k == kUnion {
 		return t.elts
@@ -199,7 +228,11 @@ func without(t *typ, drop func(*typ) bool) *typ {
 	if len(out) == 0 {
 		return tAny
 	}
-	return join(out...)
+	if u := join(out...); u.k == kUnion && t.decl {
+		return declared(u)
+	} else {
+		return u
+	}
 }
 
 func isNone(t *typ) bool { return t.k == kNone }

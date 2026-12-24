@@ -57,7 +57,7 @@ func (c *checker) annotation(s *scope, x syntax.Expr) *typ {
 		return tAny
 	case *syntax.BinOp:
 		if x.Op == syntax.BitOr {
-			return join(c.annotation(s, x.L), c.annotation(s, x.R))
+			return declared(join(c.annotation(s, x.L), c.annotation(s, x.R)))
 		}
 	case *syntax.Attribute:
 		c.expr(s, x.X)
@@ -113,9 +113,9 @@ func (c *checker) annotation(s *scope, x syntax.Expr) *typ {
 			}
 			return tuple(ts...)
 		case "Optional":
-			return join(ts[0], tNone)
+			return declared(join(ts[0], tNone))
 		case "Union":
-			return join(ts...)
+			return declared(join(ts...))
 		case "Annotated", "Final", "Required", "NotRequired":
 			return ts[0]
 		}
@@ -251,7 +251,7 @@ func (c *checker) stmt(s *scope, st syntax.Stmt) bool {
 		if st.Val != nil {
 			v := c.expr(s, st.Val)
 			if n, ok := st.Target.(*syntax.Name); ok && !assignable(t, v) && !c.isField(st.Val) {
-				c.err(st.Val.Position(), "assignment-type", "cannot assign %s to '%s' of type %s", v, n.ID, t)
+				c.clash(st.Val.Position(), []*typ{v}, "assignment-type", "cannot assign %s to '%s' of type %s", v, n.ID, t)
 			}
 			if n, ok := st.Target.(*syntax.Name); ok {
 				if b := s.names[n.ID]; b != nil {
@@ -273,7 +273,7 @@ func (c *checker) stmt(s *scope, st syntax.Stmt) bool {
 			f = f.parent
 		}
 		if f != nil && f.fn.ret != nil && !f.yields && !assignable(f.fn.ret, t) {
-			c.err(p, "return-type", "%s() should return %s, not %s", f.fn.name, f.fn.ret, t)
+			c.clash(p, []*typ{t}, "return-type", "%s() should return %s, not %s", f.fn.name, f.fn.ret, t)
 		}
 		return true
 	case *syntax.Raise:
@@ -283,10 +283,10 @@ func (c *checker) stmt(s *scope, st syntax.Stmt) bool {
 				switch p.k {
 				case kBasic:
 					if known[p.name] {
-						c.err(st.X.Position(), "raise-type", "exceptions must derive from BaseException, not %s", p)
+						c.clash(st.X.Position(), []*typ{t}, "raise-type", "exceptions must derive from BaseException, not %s", p)
 					}
 				case kList, kDict, kTuple, kSet:
-					c.err(st.X.Position(), "raise-type", "exceptions must derive from BaseException, not %s", p)
+					c.clash(st.X.Position(), []*typ{t}, "raise-type", "exceptions must derive from BaseException, not %s", p)
 				}
 			}
 			if n, ok := st.X.(*syntax.Name); ok && n.ID == "NotImplemented" {
@@ -605,7 +605,7 @@ func (c *checker) assign(s *scope, x syntax.Expr, t *typ) {
 	switch x := x.(type) {
 	case *syntax.Name:
 		if b := s.names[x.ID]; b != nil && b.decl != nil && !assignable(b.decl, t) {
-			c.err(x.Pos, "assignment-type", "cannot assign %s to '%s' of type %s", t, x.ID, b.decl)
+			c.clash(x.Pos, []*typ{t}, "assignment-type", "cannot assign %s to '%s' of type %s", t, x.ID, b.decl)
 		}
 		c.set(s, x.ID, t)
 	case *syntax.Tuple, *syntax.List:
@@ -655,7 +655,7 @@ func (c *checker) assign(s *scope, x syntax.Expr, t *typ) {
 			case p.k == kClass && p.cls.def != nil:
 				p.cls.attrs[x.Name] = tAny
 			case p.k == kBasic && known[p.name], p.k == kList, p.k == kDict, p.k == kTuple, p.k == kNone:
-				c.err(x.Pos, "attribute", "cannot set attribute '%s' on %s", x.Name, p)
+				c.clash(x.Pos, []*typ{o}, "attribute", "cannot set attribute '%s' on %s", x.Name, p)
 			}
 		}
 	case *syntax.Subscript:
@@ -664,7 +664,7 @@ func (c *checker) assign(s *scope, x syntax.Expr, t *typ) {
 		for _, p := range parts(o) {
 			switch {
 			case p.k == kTuple, p.k == kBasic && (p.name == "str" || p.name == "bytes" || p.name == "int" || p.name == "float"):
-				c.err(x.Pos, "item-assignment", "%s does not support item assignment", p)
+				c.clash(x.Pos, []*typ{o}, "item-assignment", "%s does not support item assignment", p)
 			case p.k == kDict && len(parts(o)) == 1:
 				if n, ok := x.X.(*syntax.Name); ok {
 					if b := s.names[n.ID]; b != nil && b.decl == nil {
@@ -1248,9 +1248,9 @@ func (c *checker) elem(p syntax.Pos, t *typ) *typ {
 			if len(x.elts) == 0 {
 				return tAny
 			}
-			out = append(out, join(x.elts...))
+			out = append(out, plain(join(x.elts...)))
 		case kNone:
-			c.err(p, "not-iterable", "%s", iterMsg(t, x))
+			c.clash(p, []*typ{t}, "not-iterable", "%s", iterMsg(t, x))
 			return tAny
 		case kBasic:
 			switch x.name {
@@ -1259,7 +1259,7 @@ func (c *checker) elem(p syntax.Pos, t *typ) *typ {
 			case "bytes":
 				out = append(out, tInt)
 			case "int", "float", "bool":
-				c.err(p, "not-iterable", "%s", iterMsg(t, x))
+				c.clash(p, []*typ{t}, "not-iterable", "%s", iterMsg(t, x))
 				return tAny
 			case "dict_keys", "dict_values", "dict_items", "range", "iter":
 				out = append(out, x.elts[0])
@@ -1267,14 +1267,14 @@ func (c *checker) elem(p syntax.Pos, t *typ) *typ {
 				return tAny
 			}
 		case kFunc:
-			c.err(p, "not-iterable", "function '%s' is not iterable, did you forget to call it?", x.fn.name)
+			c.clash(p, []*typ{t}, "not-iterable", "function '%s' is not iterable, did you forget to call it?", x.fn.name)
 			return tAny
 		case kInst:
 			if !x.cls.isOpaque() && !x.cls.extended {
 				_, i := x.cls.find("__iter__")
 				_, g := x.cls.find("__getitem__")
 				if !i && !g {
-					c.err(p, "not-iterable", "'%s' object is not iterable", x.cls.name)
+					c.clash(p, []*typ{t}, "not-iterable", "'%s' object is not iterable", x.cls.name)
 				}
 			}
 			return tAny
@@ -1341,7 +1341,7 @@ func (c *checker) expr(s *scope, x syntax.Expr) *typ {
 		}
 		for _, p := range parts(t) {
 			if p.k == kBasic && (p.name == "str" || p.name == "bytes") || p.k == kList || p.k == kDict || p.k == kTuple || p.k == kNone {
-				c.err(x.Pos, "operator", "operator '%s' is not supported for %s", x.Op, p)
+				c.clash(x.Pos, []*typ{t}, "operator", "operator '%s' is not supported for %s", x.Op, p)
 				return tAny
 			}
 		}
@@ -1560,13 +1560,13 @@ func (c *checker) compare(s *scope, x *syntax.Compare) *typ {
 		case syntax.In, syntax.NotIn:
 			for _, p := range parts(r) {
 				if p.k == kNone || p.k == kBasic && (p.name == "int" || p.name == "float" || p.name == "bool") {
-					c.err(x.Pos, "operator", "%s", strings.Replace(iterMsg(r, p), "iterable", "a container", 1))
+					c.clash(x.Pos, []*typ{r}, "operator", "%s", strings.Replace(iterMsg(r, p), "iterable", "a container", 1))
 					break
 				}
 			}
 		default:
 			if a, b, ok := unordered(l, r); ok {
-				c.err(x.Pos, "operator", "'%s' is not supported between %s and %s", op, a, b)
+				c.clash(x.Pos, []*typ{l, r}, "operator", "'%s' is not supported between %s and %s", op, a, b)
 			}
 		}
 		l, left = r, right
@@ -1624,7 +1624,7 @@ func (c *checker) binop(pos syntax.Pos, op syntax.Op, l, r *typ, inplace bool) *
 				if l.k == kUnion || r.k == kUnion {
 					hint = fmt.Sprintf(" (the operands are %s and %s)", l, r)
 				}
-				c.err(pos, "operator", "operator '%s' is not supported between %s and %s%s", op, a, b, hint)
+				c.clash(pos, []*typ{l, r}, "operator", "operator '%s' is not supported between %s and %s%s", op, a, b, hint)
 				return tAny
 			}
 			out = append(out, t)
@@ -1765,7 +1765,7 @@ func (c *checker) attrOf(x *syntax.Attribute, whole, p *typ) *typ {
 	switch p.k {
 	case kNone:
 		if whole.k == kUnion {
-			c.err(x.Pos, "optional-access", "value may be None here (type %s), check it before using '.%s'", whole, x.Name)
+			c.clash(x.Pos, []*typ{whole}, "optional-access", "value may be None here (type %s), check it before using '.%s'", whole, x.Name)
 		} else {
 			c.err(x.Pos, "attribute", "None has no attribute '%s'", x.Name)
 		}
@@ -1797,7 +1797,7 @@ func (c *checker) attrOf(x *syntax.Attribute, whole, p *typ) *typ {
 			}
 		}
 		add(p.cls)
-		c.err(x.Pos, "attribute", "'%s' object has no attribute '%s'%s", p.cls.name, x.Name, suggest(x.Name, names))
+		c.clash(x.Pos, []*typ{whole}, "attribute", "'%s' object has no attribute '%s'%s", p.cls.name, x.Name, suggest(x.Name, names))
 		return nil
 	case kClass:
 		if p.cls.def == nil {
@@ -1817,7 +1817,7 @@ func (c *checker) attrOf(x *syntax.Attribute, whole, p *typ) *typ {
 		return tAny
 	}
 	if !attrs[x.Name] {
-		c.err(x.Pos, "attribute", "%s has no attribute '%s'%s", p, x.Name, suggest(x.Name, attrs))
+		c.clash(x.Pos, []*typ{whole}, "attribute", "%s has no attribute '%s'%s", p, x.Name, suggest(x.Name, attrs))
 		return nil
 	}
 	if f := methodRet[n+"."+x.Name]; f != nil {
@@ -1838,13 +1838,13 @@ func (c *checker) subscript(s *scope, x *syntax.Subscript) *typ {
 		switch {
 		case p.k == kNone:
 			if o.k == kUnion {
-				c.err(x.Pos, "optional-access", "value may be None here (type %s), check it before using [...]", o)
+				c.clash(x.Pos, []*typ{o}, "optional-access", "value may be None here (type %s), check it before using [...]", o)
 			} else {
 				c.err(x.Pos, "subscript", "None is not subscriptable")
 			}
 			return tAny
 		case p.k == kBasic && (p.name == "int" || p.name == "float" || p.name == "bool"), p.k == kSet, p.k == kFunc:
-			c.err(x.Pos, "subscript", "%s is not subscriptable", p)
+			c.clash(x.Pos, []*typ{o}, "subscript", "%s is not subscriptable", p)
 			return tAny
 		case p.k == kDict:
 			if i.k == kList || i.k == kDict || i.k == kSet {
@@ -1855,7 +1855,7 @@ func (c *checker) subscript(s *scope, x *syntax.Subscript) *typ {
 			if !slice {
 				for _, q := range parts(i) {
 					if q.k == kBasic && (q.name == "str" || q.name == "float") || q.k == kNone || q.k == kList {
-						c.err(x.Idx.Position(), "index-type", "%s indices must be integers, not %s", p.runtime(), q)
+						c.clash(x.Idx.Position(), []*typ{o, i}, "index-type", "%s indices must be integers, not %s", p.runtime(), q)
 						return tAny
 					}
 				}
@@ -1874,7 +1874,7 @@ func (c *checker) subscript(s *scope, x *syntax.Subscript) *typ {
 							n += int64(len(p.elts))
 						}
 						if n < 0 || n >= int64(len(p.elts)) {
-							c.err(x.Idx.Position(), "index-range", "index is out of range for %s", p)
+							c.clash(x.Idx.Position(), []*typ{o}, "index-range", "index is out of range for %s", p)
 							return tAny
 						}
 						out = append(out, p.elts[n])
@@ -1944,10 +1944,10 @@ func (c *checker) call(s *scope, x *syntax.Call) *typ {
 			}
 			out = append(out, inst(f.cls))
 		case kNone, kList, kDict, kTuple, kSet:
-			c.err(x.Pos, "not-callable", "%s is not callable", f)
+			c.clash(x.Pos, []*typ{ft}, "not-callable", "%s is not callable", f)
 			return tAny
 		case kModule:
-			c.err(x.Pos, "not-callable", "module '%s' is not callable", f.name)
+			c.clash(x.Pos, []*typ{ft}, "not-callable", "module '%s' is not callable", f.name)
 			return tAny
 		case kBasic:
 			if known[f.name] {
@@ -2001,7 +2001,7 @@ func (c *checker) arguments(x *syntax.Call, f *function, args, kw []*typ, star b
 	check := func(p syntax.Pos, i int, t *typ) {
 		given[i] = true
 		if !assignable(params[i].t, t) {
-			c.err(p, "argument-type", "argument '%s' of %s() must be %s, not %s", params[i].name, f.name, params[i].t, t)
+			c.clash(p, []*typ{t}, "argument-type", "argument '%s' of %s() must be %s, not %s", params[i].name, f.name, params[i].t, t)
 		}
 	}
 	for i, t := range args {
@@ -2066,7 +2066,7 @@ func (c *checker) convert(x *syntax.Call, name string, args []*typ) *typ {
 	if len(args) > 0 && (name == "int" || name == "float") {
 		for _, p := range parts(args[0]) {
 			if p.k == kNone || p.k == kList || p.k == kDict || p.k == kTuple || p.k == kSet {
-				c.err(x.Args[0].Position(), "argument-type", "%s() cannot convert %s", name, args[0])
+				c.clash(x.Args[0].Position(), args[:1], "argument-type", "%s() cannot convert %s", name, args[0])
 				break
 			}
 		}
@@ -2108,7 +2108,7 @@ func (c *checker) builtin(x *syntax.Call, name string, args []*typ) *typ {
 		if len(args) == 1 {
 			for _, p := range parts(args[0]) {
 				if p.k == kNone || p.k == kBasic && (p.name == "int" || p.name == "float" || p.name == "bool") || p.k == kFunc || p.name == "iter" {
-					c.err(pos, "argument-type", "object of type %s has no len()", args[0])
+					c.clash(pos, args[:1], "argument-type", "object of type %s has no len()", args[0])
 					break
 				}
 			}
@@ -2129,7 +2129,7 @@ func (c *checker) builtin(x *syntax.Call, name string, args []*typ) *typ {
 		for i, a := range args {
 			for _, p := range parts(a) {
 				if p.k == kNone || p.k == kList || p.k == kBasic && (p.name == "str" || p.name == "float") {
-					c.err(x.Args[i].Position(), "argument-type", "range() needs integers, not %s", a)
+					c.clash(x.Args[i].Position(), []*typ{a}, "argument-type", "range() needs integers, not %s", a)
 					break
 				}
 			}

@@ -5,6 +5,7 @@ package check
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -106,7 +107,13 @@ func (c *checker) report(p syntax.Pos, err bool, code, f string, a ...any) {
 		c.out = append(c.out, d)
 	}
 }
-func (c *checker) err(p syntax.Pos, code, f string, a ...any)  { c.report(p, true, code, f, a...) }
+func (c *checker) err(p syntax.Pos, code, f string, a ...any) { c.report(p, true, code, f, a...) }
+
+// clash is err for a finding that may concern only a part of a guessed type,
+// see guessed. It is then a warning.
+func (c *checker) clash(p syntax.Pos, whole []*typ, code, f string, a ...any) {
+	c.report(p, !slices.ContainsFunc(whole, (*typ).guessed), code, f, a...)
+}
 func (c *checker) warn(p syntax.Pos, code, f string, a ...any) { c.report(p, false, code, f, a...) }
 
 func (c *checker) newScope(kind string, parent *scope) *scope {
