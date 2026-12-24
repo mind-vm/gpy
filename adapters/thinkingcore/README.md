@@ -69,4 +69,4 @@ Schreibt ein Modell Dateien aus JavaScript, beendet ein Backtick im Inhalt das T
 
 - Packs, die Funktionen im Runtime ablegen oder goja-Werte zurückgeben
 - `writeFile`, `editFile`, `readFile`, `exec` und `grep`: Coding-Agenten nutzen sie am häufigsten
-- ein Vergleich ganzer Läufe mit echten Modellen. Beim Schreiben von Dateien zeigte ein [erster Test](bench/write/RESULT.md) keinen Vorteil für Python
+- ein Test mit schwereren Aufgaben und kleineren Modellen. Mit GLM 5.3 Flash löst Python in der echten Schleife [16 von 16 Datenaufgaben](bench/data/AGENT.md), JavaScript ebenso. Beim [Schreiben von Dateien](bench/write/RESULT.md) gab es keinen Vorteil für Python
