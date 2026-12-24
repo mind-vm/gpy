@@ -3,14 +3,16 @@
   python3 wtest.py selftest       check the harness, no model calls
   python3 wtest.py 0              first repetition (60 tasks)
   python3 wtest.py 1,2            the others
+  python3 wtest.py 0 python-short one repetition of one arm
   python3 wtest.py show | rejudge
 """
 import concurrent.futures as cf, json, os, re, subprocess, sys, threading, time, urllib.error, urllib.request
 import edits, files
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 LIMIT = 950_000; EST = 9000; MAXOUT = 6000  # tokens: hard stop; reserved per call in flight; per reply
-OUT = 'res.jsonl'; ARMS = ('js', 'js-lines', 'python')
-P = {'js': open('prompt-js.txt').read().split('\n## Tool: javascript')[0].rstrip() + '\n', 'python': open('prompt-py.txt').read()}
+OUT = 'res.jsonl'; ARMS = ('js', 'js-lines', 'python')  # the arms of RULE.md
+ALL = ARMS + ('python-short',)  # shorter prompt written after the test, with the two hints that were missing
+P = {'js': open('prompt-js.txt').read().split('\n## Tool: javascript')[0].rstrip() + '\n', 'python': open('prompt-py.txt').read(), 'python-short': open('prompt-py-short.txt').read()}
 OLD = '/** Create or replace a file, making parent directories as needed. Returns true. */\ndeclare function writeFile(path: string, content: string)'
 assert P['js'].count(OLD) == 1
 P['js-lines'] = P['js'].replace(OLD, '/** Create or replace a file from its lines, one entry per line; the line breaks are added, an entry must not hold one. Makes parent directories as needed. Returns true. */\ndeclare function writeFile(path: string, lines: string[])')
@@ -27,7 +29,7 @@ for t in edits.T:
 QUOTES = {i for i, t in enumerate(TASKS) if any('"""' in n or "'''" in n for n in t[5] + list(t[4].values()))}
 
 
-def language(arm): return 'python' if arm == 'python' else 'javascript'
+def language(arm): return 'python' if arm.startswith('python') else 'javascript'
 
 
 def tools(arm):
@@ -41,7 +43,7 @@ def messages(arm, t):
     for m in ms:  # the earlier call that read the file
         for c in m.get('tool_calls', []):
             c['function']['name'] = language(arm)
-            if arm == 'python':
+            if language(arm) == 'python':
                 c['function']['arguments'] = json.dumps({'code': f'note("I read the file first, then I make the change.")\nprint(read_file("{t[2]}"))'})
     return [{'role': 'system', 'content': P[arm]}] + ms
 
@@ -49,7 +51,7 @@ def messages(arm, t):
 def judge(arm, t, code, before):
     """Returns (verdict, why, files, warnings)."""
     kind, _, f, _, orig, need, keep = t
-    if arm == 'python':
+    if language(arm) == 'python':
         x = sh(['./pyrun.bin'], json.dumps(dict(code=code, files=before)))
     else:
         x = sh(['node', 'run.js'], json.dumps(dict(code=code, files=before, lines=False, writeLines=arm == 'js-lines')))
@@ -104,7 +106,7 @@ def one(job):
         except ValueError: v, why = 'loud', 'bad JSON'
         tries.append(dict(verdict=v, why=why[:300], warnings=warn, inp=u['prompt_tokens'], out=u['completion_tokens'], args=args))
         if v != 'loud' or not tc: break
-        hint = HINT if arm != 'python' and 'SyntaxError' in why else ''
+        hint = HINT if language(arm) != 'python' and 'SyntaxError' in why else ''
         ms = ms + [{'role': 'assistant', 'content': m.get('content') or '', 'tool_calls': [tc]},
                    {'role': 'tool', 'tool_call_id': tc['id'], 'content': 'Error: ' + why + hint + '\n(state is unchanged — fix and retry.)'}]
     with lock: open(OUT, 'a').write(json.dumps(dict(arm=arm, task=ti, name=t[1], rep=rep, tries=tries)) + '\n')
@@ -118,7 +120,7 @@ def show():
     for title, sel in (('all', lambda r: True), ('new files', lambda r: TASKS[r['task']][0] == 'new'), ('edits', lambda r: TASKS[r['task']][0] == 'edit'),
                        ('with triple quotes', lambda r: r['task'] in QUOTES), ('without', lambda r: r['task'] not in QUOTES)):
         print(title)
-        for a in ARMS:
+        for a in [a for a in ALL if any(r['arm'] == a for r in R)]:
             x = [r['tries'] for r in R if r['arm'] == a and sel(r)]; c = lambda v: sum(t[0]['verdict'] == v for t in x); n = len(x) or 1
             two = [t[1]['verdict'] for t in x if len(t) > 1]; bad = c('loud') + c('silent')
             if title == 'all': fails[a] = (bad, len(x))
@@ -136,7 +138,7 @@ def selftest():
         nonlocal bad
         if not ok: bad += 1; print('FAIL', what)
     # the Python prompt holds no JavaScript, and its stubs are valid Python
-    left = re.findall(r'(?i)javascript|typescript|declare |console\.|JSON\.(?:parse|stringify)|\blog\(|require\(|=>|\bconst \b|\bawait\b|Promise|[a-z]+(?:File|Json|Urls|Dir)\b', P['python'])
+    left = [w for a in ALL if language(a) == 'python' for w in re.findall(r'(?i)javascript|typescript|declare |console\.|JSON\.(?:parse|stringify)|\blog\(|require\(|=>|\bconst \b|\bawait\b|Promise|[a-z]+(?:File|Json|Urls|Dir)\b', P[a])]
     check(f'JavaScript in the Python prompt: {left}', not left)
     stubs = re.search(r'```python\n(.*?)\n```', P['python'], re.S)[1]
     import ast; ast.parse(stubs)
@@ -146,17 +148,19 @@ def selftest():
         want = [x.arg for x in next(f for f in ast.parse(stubs).body if isinstance(f, ast.FunctionDef) and f.name == d[0]).args.args]
         have = re.findall(r'(?:^|, )(\w+)(?=:|,|$|\s*=)', d[1])
         check(f'parameters of {d[0]}: {want} {have}', want == have)
+    short = set(re.findall(r'^def (\w+)', P['python-short'], re.M)); offered = set(re.findall(r'"def (\w+)', go))
+    check(f'the short prompt declares what exists: {short ^ offered}', short == offered)
     js = {re.sub('[A-Z]', lambda m: '_' + m[0].lower(), n) for n in re.findall(r'declare function (\w+)', P['js'])} - {'log', 'require'}
     py = set(re.findall(r'^def (\w+)', stubs, re.M)); js = {{'exec': 'run', 'ai_j_s_o_n': 'ai_json', 'ask': 'ask_confirm'}.get(n, n) for n in js}
     check(f'functions missing in Python: {js - py}', js <= py)
-    for a in ARMS: print(f'{a}: prompt {len(P[a])} characters')
+    for a in ALL: print(f'{a}: prompt {len(P[a])} characters')
     # what a script writes arrives exactly, for every task and arm
     for t in TASKS:
         kind, name, f, _, orig, need, keep = t
         body = (orig.get(f, '').rstrip('\n') + '\n' if kind == 'edit' else '') + '\n'.join(need) + '\n'
-        for a in ARMS:
+        for a in ALL:
             lines = json.dumps(body.rstrip('\n').split('\n')) if a == 'js-lines' else json.dumps(body)
-            code = f'write_file({f!r}, {body!r})' if a == 'python' else f'writeFile({json.dumps(f)}, {lines})'
+            code = f'write_file({f!r}, {body!r})' if language(a) == 'python' else f'writeFile({json.dumps(f)}, {lines})'
             v, why, now, _ = judge(a, t, code, dict(orig))
             check(f'{a} {name}: {v} {why}', now.get(f) == body and v in ('ok', 'silent') and not why.startswith('damaged'))
         # and damage is recognised: \n turned into a line break
@@ -165,8 +169,8 @@ def selftest():
             v, why, _, _ = judge('python', t, f'write_file({f!r}, {broken!r})', dict(orig)); check(f'damage in {name} not seen: {v} {why}', v == 'silent')
     check('syntax error', judge('js', TASKS[0], 'writeFile("slug.go", `a`b`)', {})[0] == 'loud' and judge('python', TASKS[0], 'write_file("slug.go", """a"b"""")', {})[0] == 'loud')
     check('warning', judge('python', TASKS[0], 'write_file("slug.go", """a\nb\\n""")', {})[3] == ['newline-escape'])
-    for a in ARMS:
-        m = json.dumps(messages(a, TASKS[-1])[1:]) + json.dumps(tools(a)); check(f'history of {a}', ('readFile' in m) == (a != 'python') and ('"javascript"' in m) == (a != 'python'))
+    for a in ALL:
+        m = json.dumps(messages(a, TASKS[-1])[1:]) + json.dumps(tools(a)); check(f'history of {a}', ('readFile' in m) == (language(a) != 'python') and ('"javascript"' in m) == (language(a) != 'python'))
     print('selftest', 'failed' if bad else 'ok', f'({len(TASKS)} tasks, {len(QUOTES)} with triple quotes)')
     return bad
 
@@ -189,7 +193,7 @@ if __name__ == '__main__':
         if not os.environ.get('MELIOUS_API_KEY'): sys.exit('MELIOUS_API_KEY is not set')
         if selftest(): sys.exit(1)
         done = {(r['arm'], r['task'], r['rep']) for r in load()}; spent = sum(t['inp'] + t['out'] for r in load() for t in r['tries'])
-        J = [(a, t, int(rep)) for rep in cmd.split(',') for t in range(len(TASKS)) for a in ARMS if (a, t, int(rep)) not in done]; t0 = time.time()
+        J = [(a, t, int(rep)) for rep in cmd.split(',') for t in range(len(TASKS)) for a in (sys.argv[2].split(',') if len(sys.argv) > 2 else ARMS) if (a, t, int(rep)) not in done]; t0 = time.time()
         with cf.ThreadPoolExecutor(6) as ex:
             F = [ex.submit(one, j) for j in J]; failed = [repr(f.exception()) for f in F if f.exception()]
         print(len(J), 'tasks,', len(failed), 'failed', failed[:1], f'{time.time() - t0:.0f}s, spent {spent}')

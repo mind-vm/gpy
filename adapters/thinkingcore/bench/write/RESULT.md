@@ -34,3 +34,7 @@ Python hat keine Datei still beschädigt. Alle Fehler fielen vor oder während d
 - ein Modell, kleine Dateien, nur das Schreiben. Ob Modelle insgesamt besseres Python als JavaScript schreiben, zeigt das nicht.
 - Die Python-Fassung des Prompts ist neu und wurde nicht erprobt, die JavaScript-Fassung ist über viele Läufe gereift.
 - Der naheliegende Satz „Geschriebene Dateien kannst du hier nicht importieren, führe sie mit `run` aus“ fehlt im Prompt. Er wurde nicht nachträglich ergänzt, weil das die Messung verfälscht hätte.
+
+## Danach
+
+`prompt-py-short.txt` ist eine kürzere Fassung mit den zwei fehlenden Hinweisen (geschriebene Dateien nicht importieren, eingebaute Funktionen nicht importieren). Sie nennt nur Funktionen, die es wirklich gibt. **Sie ist nicht gemessen.** Start: `python3 wtest.py 0,1,2 python-short`.
