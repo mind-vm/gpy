@@ -27,6 +27,10 @@ func TestMain(m *testing.M) {
 		evilWorker(os.Args[2])
 		return
 	}
+	if len(os.Args) == 3 && os.Args[1] == "probe" {
+		probe(os.Args[2])
+		return
+	}
 	gpy.WorkerMain()
 	if os.Getenv("GPY_TEST_APP") == "1" {
 		loopingApp()
@@ -308,10 +312,10 @@ func evilWorker(mode string) {
 		os.Exit(5)
 	}
 	if mode == "version" {
-		send('H', 99)
+		send('H', 99, false)
 		time.Sleep(time.Minute)
 	}
-	send('H', 1)
+	send('H', 2, false)
 	r := bufio.NewReader(os.Stdin)
 	for {
 		kind, _, err := wire.ReadFrame(r, func() int64 { return 1 << 30 })
@@ -367,6 +371,10 @@ func TestPoolEvilWorker(t *testing.T) {
 				timeout = 200 * time.Millisecond
 			}
 			res, err := p.Run(bg, gpy.Job{Source: "1", RunOptions: gpy.RunOptions{Host: h, Stdout: func(string) {}, Limits: gpy.Limits{Timeout: timeout, HostCalls: 5}}})
+			var le *gpy.LimitError
+			if mode == "stack" && errors.As(err, &le) && le.Kind == "memory" {
+				return // on Linux, the pool may notice the memory first
+			}
 			if err == nil || res == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("got %v, want %q", err, want)
 			}

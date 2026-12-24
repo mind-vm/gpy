@@ -272,7 +272,15 @@ Der **Pool-Manager** ist Teil der gpy-Bibliothek und läuft in der Anwendung. Ei
 
 Worker starten selbst keine weiteren Prozesse.
 
-**Stand der Umsetzung:** 1 bis 3 sind umgesetzt, unter Linux mit `Pdeathsig`. Zusätzlich überwacht jeder Worker seinen eigenen Heap und beendet sich, wenn dieser weit über das Limit wächst. Core-Dumps und das Schreiben von Dateien sind im Worker per `rlimit` gesperrt. seccomp und eine cgroup pro Worker fehlen noch.
+**Stand der Umsetzung:** 1 bis 3 sind umgesetzt, unter Linux mit `Pdeathsig`. Zusätzlich überwacht jeder Worker seinen eigenen Heap und beendet sich, wenn dieser weit über das Limit wächst. Core-Dumps und das Schreiben von Dateien sind im Worker per `rlimit` gesperrt.
+
+Unter Linux kommen hinzu:
+
+- **seccomp:** Erlaubt ist nur, was die Go-Laufzeit braucht. Netzwerk, neue Prozesse und Signale an andere beenden den Worker sofort. Dateizugriffe schlagen fehl.
+- **Speicher:** Der Worker setzt sich ein Kernel-Limit (`RLIMIT_DATA`). Zusätzlich misst die Anwendung alle 50 ms seinen echten Verbrauch.
+- **Speichermangel:** Worker sind für den Kernel als erste Opfer markiert (`oom_score_adj`).
+
+Eine cgroup pro Worker entfällt vorerst: In Docker ist das Verzeichnis ohne Sonderrechte schreibgeschützt. Die Grenze für alles zusammen setzt der Container.
 
 ## 7. Messen und Begrenzen
 
@@ -293,7 +301,7 @@ Eine Schleife, die nur kurzlebige Texte erzeugt, darf also beliebig lange laufen
 
 - Es misst geschätzte Objektgrößen, nicht exakte Bytes des Go-Heaps.
 - Zwischen zwei Durchläufen ist eine kleine Überschreitung möglich. Vorschlag: höchstens 12,5 % des Limits.
-- Der Go-Heap enthält zusätzlich noch nicht aufgeräumten Müll. Für die Serverplanung sollte man vorläufig mindestens das Doppelte des Gesamtbudgets ansetzen und den Wert im Lasttest bestimmen. `GOMEMLIMIT` dient als weitere Bremse.
+- Der Go-Heap enthält zusätzlich noch nicht aufgeräumten Müll. Für die Serverplanung sollte man das Doppelte des Gesamtbudgets ansetzen. Im Lasttest belegten 8 Läufe an der Grenze von je 64 MB zusammen 1.008 MB. `GOMEMLIMIT` dient als weitere Bremse.
 - Teiltexte müssen kopiert werden. Sonst hält ein einzelnes Zeichen unbemerkt einen Megabyte-Text am Leben.
 
 ### 7.2 CPU
@@ -397,7 +405,7 @@ Eine `.gpyc`-Datei enthält Bytecode, alle lokalen Module, die gpy-Version und e
 1. **Kern (umgesetzt):** Parser, Compiler, VM und Limits, dazu CLI und Vergleichstests gegen CPython
 2. **Prüfung (umgesetzt, erste Fassung):** Lint, Typprüfung, Host-Signaturen, `.gpyc`
 3. **Pool im Prozess (umgesetzt):** Zulassung, Quoten, Messwerte, Sitzungen
-4. **Worker-Prozesse (umgesetzt bis auf seccomp, cgroups und Lasttest):** Protokoll, Härtung, Angriffstests. **Erst nach vollständigem Abschluss für fremden Code mehrerer Mandanten freigeben.**
+4. **Worker-Prozesse (umgesetzt, Sicherheitsprüfung offen):** Protokoll, Härtung, Angriffstests. **Erst nach vollständigem Abschluss für fremden Code mehrerer Mandanten freigeben.**
 5. **Ausbau:** Journal für Freigaben, weitere Module nach Bedarf
 
 Das größte Risiko war die Speichermessung. Ein Test vergleicht sie für 31 Objektarten mit dem echten Go-Heap. Der echte Verbrauch darf die Schätzung dabei höchstens um 20 % übersteigen.
@@ -414,4 +422,4 @@ Während der Umsetzung hat ein Skript mit einem Fehlerobjekt, das sich selbst en
 | 3 | Müssen Läufe auf menschliche Freigaben warten und Neustarts überstehen? | Journal statt Snapshot, Lauf von Anfang an reproduzierbar auslegen |
 | 4 | Sind parallele Werkzeugaufrufe nötig? | **Entschieden (24.12.2026):** nein, alles synchron |
 | 5 | Wird nach Verbrauch abgerechnet? | Schritte als Einheit |
-| 6 | Welche Plattform läuft in Produktion, und sind cgroups im Container verfügbar? | vor Schritt 4 klären |
+| 6 | Welche Plattform läuft in Produktion, und sind cgroups im Container verfügbar? | **Entschieden (24.12.2026):** Linux in Docker, dort ohne eigene cgroups |

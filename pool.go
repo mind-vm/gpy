@@ -21,8 +21,9 @@ const (
 	// WorkerProcess runs scripts in separate processes. Not even a fatal
 	// error of the interpreter can harm the application. Needs WorkerMain.
 	WorkerProcess Isolation = iota
-	// InProcess runs scripts in the application. It is faster, but only
-	// meant for trusted scripts.
+	// InProcess runs scripts in the application, with the same limits. It is
+	// faster, but a fatal error of the interpreter ends the application.
+	// Meant for programs with a single user, such as desktop applications.
 	InProcess
 )
 
@@ -52,6 +53,10 @@ type PoolConfig struct {
 	// Command starts another program as worker, for example the gpy
 	// command. Default: the running program.
 	Command []string
+	// RequireSeccomp makes NewPool and Run fail if the workers cannot filter
+	// their system calls. Set it in production; it needs Linux on amd64 or
+	// arm64. Without it, Stats.Filtered tells whether the filter is active.
+	RequireSeccomp bool
 	// OnRun is called after every run and rejection, for metrics. It must
 	// be fast and safe for concurrent use.
 	OnRun func(RunInfo)
@@ -71,6 +76,7 @@ type Stats struct {
 	Running, Queued, Sessions int
 	Workers, IdleWorkers      int
 	MemoryReserved            int64 // sum of the memory limits in use
+	Filtered                  bool  // the system calls of the workers are restricted
 
 	// Totals since the pool was created.
 	Runs           uint64
@@ -578,6 +584,10 @@ func (p *Pool) start(ctx context.Context) (*proc, error) {
 	})
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if err == nil && p.cfg.RequireSeccomp && !w.filtered {
+		w.kill() // exited calls Done
+		return nil, errors.New("gpy: workers cannot filter system calls here")
+	}
 	if err != nil {
 		p.procs.Done()
 		if ctx.Err() != nil {
@@ -590,6 +600,7 @@ func (p *Pool) start(ctx context.Context) (*proc, error) {
 		return nil, err
 	}
 	p.fails = 0
+	p.stats.Filtered = w.filtered
 	if w.alive() {
 		p.all[w] = true
 	}

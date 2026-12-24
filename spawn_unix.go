@@ -17,4 +17,8 @@ func startWorker(cmd *exec.Cmd) error {
 	return cmd.Start()
 }
 
-func hardenWorker() { limitResources() }
+func hardenWorker() bool { limitResources(); return false }
+
+func limitData(int64) {}
+
+func residentMemory(int) int64 { return 0 }

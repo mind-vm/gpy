@@ -10,3 +10,6 @@ func (p *Pool) PIDs() []int {
 	}
 	return out
 }
+
+// HardenWorker restricts the current process like a worker.
+var HardenWorker = hardenWorker

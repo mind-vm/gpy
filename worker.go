@@ -30,7 +30,7 @@ const (
 	msgAnswer = 'A' // call number, value, error type, error text
 	msgCancel = 'C'
 
-	msgHello  = 'H' // protocol version
+	msgHello  = 'H' // protocol version, whether system calls are filtered
 	msgOutput = 'O' // text
 	msgCall   = 'Q' // call number, name, args, kwargs
 	msgDone   = 'D' // value, error, usage, output, truncated, names
@@ -38,7 +38,7 @@ const (
 
 const (
 	workerEnv     = "GPY_WORKER"
-	workerVersion = 1
+	workerVersion = 2
 	exitMemory    = 86 // the worker's own memory watchdog
 	exitDeadline  = 87 // the run took much longer than allowed
 	maxProgram    = 64 << 20
@@ -56,16 +56,16 @@ func WorkerMain() {
 		return
 	}
 	in, out := os.Stdin, os.Stdout
-	os.Stdout = os.Stderr // stray prints must not disturb the protocol
-	hardenWorker()
+	os.Stdout = os.Stderr        // stray prints must not disturb the protocol
 	debug.SetMaxStack(256 << 20) // fail fast on endless recursion in the interpreter
-	(&worker{out: out, jobs: make(chan workerJob, 1), programs: map[string]*Program{}, sigs: map[string]*hostFunc{}}).serve(in)
+	(&worker{out: out, filtered: hardenWorker(), jobs: make(chan workerJob, 1), programs: map[string]*Program{}, sigs: map[string]*hostFunc{}}).serve(in)
 	os.Exit(0)
 }
 
 type worker struct {
 	mu       sync.Mutex // guards out
 	out      io.Writer
+	filtered bool
 	jobs     chan workerJob
 	maxHeap  atomic.Int64
 	modules  fs.FS
@@ -96,7 +96,7 @@ func (w *worker) send(kind byte, fields ...any) error {
 func (w *worker) serve(in io.Reader) {
 	go w.read(in)
 	go w.watchMemory()
-	if w.send(msgHello, workerVersion) != nil {
+	if w.send(msgHello, workerVersion, w.filtered) != nil {
 		return
 	}
 	for j := range w.jobs {
@@ -192,6 +192,10 @@ func (w *worker) watchMemory() {
 	}
 }
 
+// maxResident is the memory a worker may occupy if a script is limited to
+// mem bytes: garbage, the collector's data and the interpreter come on top.
+func maxResident(mem int64) int64 { return (3*mem + 256<<20) * raceFactor }
+
 // runMsg is a job. The field order is part of the protocol.
 type runMsg struct {
 	hash    string
@@ -241,6 +245,7 @@ func (w *worker) job(j workerJob) error {
 	mem := pick(m.limits.Memory, DefaultLimits.Memory)
 	debug.SetMemoryLimit(2*mem + 64<<20)
 	w.maxHeap.Store(3*mem + 128<<20)
+	limitData(maxResident(mem) + 128<<20)
 	if t := pick(m.limits.Timeout, DefaultLimits.Timeout); t > 0 {
 		// Last resort in case neither the VM nor the pool can end the run.
 		defer time.AfterFunc(t+10*time.Second, func() { os.Exit(exitDeadline) }).Stop()

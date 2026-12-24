@@ -45,6 +45,8 @@ type proc struct {
 	stderr   tail
 	bad      string // why the frames ended, if it was a protocol error
 
+	filtered bool // system calls are filtered
+
 	runs  int
 	known []string // hashes of the programs in the worker's cache
 	since time.Time
@@ -94,6 +96,7 @@ func startProc(ctx context.Context, command []string, modules []byte, exited fun
 	w := &proc{in: in, frames: make(chan frame), quit: make(chan struct{}), dead: make(chan struct{})}
 	w.limit.Store(1 << 10)
 	w.cmd = exec.Command(command[0], command[1:]...)
+	w.cmd.Args[0] = "gpy-worker" // for process lists
 	w.cmd.Env = []string{workerEnv + "=1", "GOMAXPROCS=2"}
 	w.cmd.Stdin, w.cmd.Stdout, w.cmd.Stderr = childIn, childOut, &w.stderr
 	w.cmd.WaitDelay = time.Second
@@ -125,8 +128,10 @@ func startProc(ctx context.Context, command []string, modules []byte, exited fun
 				<-w.dead
 				return &WorkerError{Reason: "it did not start: " + w.cmd.ProcessState.String(), Stderr: w.stderr.String()}
 			}
-			if v, err := wire.Fields(f.body, 1, false); f.kind != msgHello || err != nil || v[0] != int64(workerVersion) {
+			if v, err := wire.Fields(f.body, 2, false); f.kind != msgHello || err != nil || v[0] != int64(workerVersion) {
 				return &WorkerError{Reason: "it is a different program or version"}
+			} else {
+				w.filtered = v[1] == true
 			}
 		case <-t.C:
 			return &WorkerError{Reason: "it did not start in time; WorkerMain must be called first in main"}
@@ -253,10 +258,19 @@ func (w *proc) run(ctx context.Context, m *runMsg, opt *RunOptions, res *Result)
 		w.kill()
 		return nil, false, &WorkerError{Reason: "invalid message: " + what}
 	}
+	// An independent check in case the worker's own ones fail.
+	memory := time.NewTicker(50 * time.Millisecond)
+	defer memory.Stop()
 	for {
 		var f frame
 		var ok bool
 		select {
+		case <-memory.C:
+			if residentMemory(w.cmd.Process.Pid) > maxResident(lim.Memory) {
+				w.kill()
+				return nil, false, &LimitError{Kind: vm.LimitMemory, Limit: lim.Memory}
+			}
+			continue
 		case f, ok = <-w.frames:
 		case <-done:
 			stop()

@@ -8,7 +8,7 @@ Ein Python-Interpreter in reinem Go. Er führt Skripte von KI-Agenten in einer S
 - **Pool:** Worker-Prozesse, Grenzen pro Mandant, faire Warteschlange, Sitzungen
 - **Ein Binary:** ausführen, prüfen, kompilieren und testen
 
-> **Status: früher Stand.** Der Pool führt Skripte in getrennten Worker-Prozessen aus. Ein Absturz des Interpreters trifft dann nur den einen Lauf. `Program.Run` läuft dagegen im Prozess der Anwendung und ist nur für vertrauenswürdige Skripte gedacht. Vor dem Einsatz mit fremdem Code mehrerer Mandanten fehlen noch eine unabhängige Sicherheitsprüfung, ein Lasttest und eine Begrenzung der Worker durch das Betriebssystem (seccomp, cgroup). Details im [Fachkonzept](docs/fachkonzept.md).
+> **Status: früher Stand.** Der Pool führt Skripte in getrennten Worker-Prozessen aus. Ein Absturz des Interpreters trifft dann nur den einen Lauf. `Program.Run` läuft dagegen im Prozess der Anwendung und ist nur für vertrauenswürdige Skripte gedacht. Unter Linux sperrt ein seccomp-Filter dem Worker Dateien, Netzwerk und neue Prozesse. Vor dem Einsatz mit fremdem Code mehrerer Mandanten fehlt noch eine unabhängige Sicherheitsprüfung. Details im [Fachkonzept](docs/fachkonzept.md).
 
 ## Kommandozeile
 
@@ -81,7 +81,39 @@ func main() {
 - Eigene Fehler: `ErrBusy`, `ErrClosed`, `ErrSessionLost`, `*QuotaError`, `*CheckError`, `*WorkerError`
 - `pool.Stats()` und `PoolConfig.OnRun` liefern Messwerte für das Monitoring.
 - In Tests gehört `gpy.WorkerMain()` in `TestMain`.
-- `Isolation: gpy.InProcess` verzichtet auf Worker, mit denselben Regeln für Zulassung und Quoten.
+
+### Worker-Prozess oder im Prozess?
+
+Beides nutzt dieselbe API, dieselben Limits und dieselbe Warteschlange. Umgeschaltet wird nur mit `PoolConfig.Isolation`.
+
+| | `WorkerProcess` (Vorgabe) | `InProcess` |
+|---|---|---|
+| Gedacht für | Server mit vielen Mandanten | Desktop-App für eine Person, eigene Skripte |
+| Fataler Fehler im Interpreter | trifft nur einen Lauf | beendet die ganze App |
+| Kosten pro Lauf | rund 0,03 ms | rund 0,005 ms |
+| Sperren durch den Kernel | ja, unter Linux | nein |
+| `WorkerMain` nötig | ja | nein |
+
+Auch im Prozess haben Skripte keinen Zugriff auf Dateien oder Netzwerk, und Speicher- und Zeitlimits greifen. Worker funktionieren ebenso in Desktop-Apps, wenn ein Absturz die App nie mitreißen darf. Unter Windows sind sie noch nicht getestet.
+
+```go
+pool, err := gpy.NewPool(gpy.PoolConfig{
+    Isolation:     gpy.InProcess,
+    MaxConcurrent: 4,    // so viele Jobs gleichzeitig
+    Queue:         1000, // die übrigen warten
+    TenantQueue:   1000, // nur ein Nutzer, also keine kleinere Grenze
+})
+```
+
+### Betrieb in Docker
+
+- **Leeres Image:** gpy läuft in `FROM scratch`, nur mit dem Go-Binary. Das [Dockerfile](Dockerfile) zeigt es für die Kommandozeile (rund 9 MB). Braucht die App HTTPS nach außen, müssen CA-Zertifikate mit ins Image.
+- **Sperren verlangen:** `RequireSeccomp: true` setzen. Dann startet der Pool nicht, wenn der Filter fehlt. Er braucht Linux auf amd64 oder arm64, aber keine Sonderrechte.
+- **Container einschränken:** `--read-only --cap-drop ALL --security-opt no-new-privileges --user 65534`
+- **CPU:** `MaxConcurrent` nicht über die CPU-Zahl des Containers setzen. Im Lasttest mit 2 CPUs reagierte die App bei 4 parallelen Läufen bis zu 49 ms verspätet (p99), bei 2 Läufen rund 3 ms.
+- **Speicher:** Für die Worker das Doppelte von `MemoryBudget` einplanen, dazu den Bedarf der App. Gemessen: 8 Läufe an der Grenze von je 64 MB belegten zusammen 1.008 MB.
+- **Speichermangel:** Der Kernel beendet zuerst Worker, nicht die App.
+- **Monitoring:** Die Worker heißen in Prozesslisten `gpy-worker`. Werte pro Mandant liefern `OnRun` und `pool.Stats()`.
 
 ## Sprachumfang
 
@@ -108,6 +140,8 @@ Module: `abc`, `base64`, `bisect`, `collections`, `copy`, `dataclasses`, `dateti
 go test ./...
 go test -race .
 go test -fuzz FuzzRun -fuzztime 1m .
+
+GPY_LOAD=30s go test -run TestLoad -v .   # Lasttest
 
 # Vergleich mit der Testsammlung von Monty (MIT-Lizenz, nicht im Repo)
 git clone --depth 1 https://github.com/pydantic/monty /tmp/monty
