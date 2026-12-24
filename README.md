@@ -168,23 +168,16 @@ Module: `abc`, `base64`, `bisect`, `collections`, `copy`, `csv`, `dataclasses`, 
 Es gibt keine CI auf GitHub. Vor jedem Push laufen die Prüfungen lokal:
 
 ```bash
-ci/run.sh          # alles, einige Minuten, braucht Docker
-ci/run.sh quick    # rund 20 Sekunden, ohne Docker, Race-Prüfung und Fuzzing
-ci/run.sh amd64    # einzelne Schritte: lint adapter test linux amd64 race fuzz
+make          # listet alle Ziele
+make ci       # alles, rund 4 Minuten, braucht Docker
+make quick    # rund 20 Sekunden, ohne Docker, Race-Prüfung und Fuzzing
 ```
 
-`amd64` startet virtuelle Maschinen mit einem echten amd64-Kernel, auch auf einem Mac mit ARM-Prozessor. Nur so lässt sich der seccomp-Filter dort prüfen. Zeitgrenzen in den Tests sind darin verlängert, weil der Prozessor nachgebildet wird.
+`make amd64` startet virtuelle Maschinen mit einem echten amd64-Kernel, auch auf einem Mac mit ARM-Prozessor. Nur so lässt sich der seccomp-Filter dort prüfen. Zeitgrenzen in den Tests sind darin verlängert, weil der Prozessor nachgebildet wird.
 
-Einzeln:
+Vergleich mit der Testsammlung von Monty (MIT-Lizenz, nicht im Repo):
 
 ```bash
-go test ./...
-go test -race .
-go test -fuzz FuzzRun -fuzztime 1m .
-
-GPY_LOAD=30s go test -run TestLoad -v .   # Lasttest
-
-# Vergleich mit der Testsammlung von Monty (MIT-Lizenz, nicht im Repo)
 git clone --depth 1 https://github.com/pydantic/monty /tmp/monty
 GPY_CORPUS=/tmp/monty/crates/monty/test_cases go test -run Corpus -v .
 ```
