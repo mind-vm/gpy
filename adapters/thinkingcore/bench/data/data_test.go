@@ -21,7 +21,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func languages(t *testing.T) []language {
+func languages(t testing.TB) []language {
 	pool, err := gpy.NewPool(gpy.PoolConfig{MaxConcurrent: 2, MemoryBudget: 512 << 20})
 	if err != nil {
 		t.Fatal(err)
@@ -30,7 +30,7 @@ func languages(t *testing.T) []language {
 	return []language{javascript(), python(pool, false), python(pool, true)}
 }
 
-func read(t *testing.T, name string) string {
+func read(t testing.TB, name string) string {
 	b, err := os.ReadFile(filepath.Join("solutions", name))
 	if err != nil {
 		t.Fatal(err)

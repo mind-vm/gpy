@@ -165,6 +165,18 @@ Module: `abc`, `base64`, `bisect`, `collections`, `copy`, `csv`, `dataclasses`, 
 
 ## Entwicklung
 
+Es gibt keine CI auf GitHub. Vor jedem Push laufen die Prüfungen lokal:
+
+```bash
+ci/run.sh          # alles, einige Minuten, braucht Docker
+ci/run.sh quick    # rund 20 Sekunden, ohne Docker, Race-Prüfung und Fuzzing
+ci/run.sh amd64    # einzelne Schritte: lint adapter test linux amd64 race fuzz
+```
+
+`amd64` startet virtuelle Maschinen mit einem echten amd64-Kernel, auch auf einem Mac mit ARM-Prozessor. Nur so lässt sich der seccomp-Filter dort prüfen. Zeitgrenzen in den Tests sind darin verlängert, weil der Prozessor nachgebildet wird.
+
+Einzeln:
+
 ```bash
 go test ./...
 go test -race .

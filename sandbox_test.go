@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -126,6 +128,13 @@ var hostileScripts = map[string]struct{ src, want string }{
 	"zoneinfo path":     {"from zoneinfo import ZoneInfo\nZoneInfo('../../../../etc/passwd')", "ZoneInfoNotFoundError"},
 }
 
+// slower stretches limits in real time for an emulated processor, see
+// ci/run.sh. The results must be the same.
+var slower = func() time.Duration {
+	n, _ := strconv.Atoi(os.Getenv("GPY_SLOWER"))
+	return time.Duration(max(n, 1))
+}()
+
 // Every script must end with the expected error, quickly, and without
 // harming the process.
 func TestHostileScripts(t *testing.T) {
@@ -133,8 +142,8 @@ func TestHostileScripts(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			start := time.Now()
-			_, err := run(t, c.src, gpy.RunOptions{Limits: gpy.Limits{ExecTime: time.Second, Memory: 32 << 20, Steps: gpy.Unlimited}})
-			if d := time.Since(start); d > 5*time.Second {
+			_, err := run(t, c.src, gpy.RunOptions{Limits: gpy.Limits{ExecTime: slower * time.Second, Memory: 32 << 20, Steps: gpy.Unlimited}})
+			if d := time.Since(start); d > slower*5*time.Second {
 				t.Errorf("took %v", d)
 			}
 			verdict(t, err, c.want)
@@ -192,7 +201,7 @@ func TestCancelLatency(t *testing.T) {
 				t.Fatalf("got %v", err)
 			}
 			t.Logf("latency %v", d)
-			if d > 50*time.Millisecond && !raceEnabled {
+			if d > slower*50*time.Millisecond && !raceEnabled {
 				t.Errorf("cancel took %v", d)
 			}
 		})

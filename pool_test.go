@@ -229,7 +229,7 @@ func TestPoolHostile(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			_, err := p.Run(bg, gpy.Job{Tenant: name, Name: "test.py", Source: c.src,
-				RunOptions: gpy.RunOptions{Limits: gpy.Limits{ExecTime: time.Second, Memory: 32 << 20, Steps: gpy.Unlimited}}})
+				RunOptions: gpy.RunOptions{Limits: gpy.Limits{ExecTime: slower * time.Second, Memory: 32 << 20, Steps: gpy.Unlimited}}})
 			t.Run(name, func(t *testing.T) { verdict(t, err, c.want) })
 		}()
 	}
