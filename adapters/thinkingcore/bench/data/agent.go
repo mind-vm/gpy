@@ -42,14 +42,20 @@ func jsAPI() string {
 }
 
 type builder struct {
-	d      *bench.Data
+	d      *bench.Data // nil for the complex tasks: they need no functions
 	python bool
 }
 
 func (b builder) Build(_ context.Context, _ agentloop.Session, _ agentloop.Scope, onEvent sandbox.OnEvent) (*sandbox.Sandbox, func(), error) {
-	pack := sandbox.Pack{Name: "data", Prompt: jsAPI()}
+	pack := sandbox.Pack{Name: "data"}
+	if b.d != nil {
+		pack.Prompt = jsAPI()
+	}
 	js := map[string]string{"list_customers": "listCustomers", "get_customer": "getCustomer", "list_invoices": "listInvoices", "query_usage": "queryUsage"}
 	for name, ps := range params {
+		if b.d == nil {
+			break
+		}
 		spec := sandbox.FuncSpec{Name: js[name], Class: sandbox.Compute, Handler: func(c sandbox.Call) (any, error) {
 			if name == "get_customer" {
 				return callTool(b.d, name, map[string]any{"id": c.String(0)})
@@ -83,14 +89,15 @@ type metered struct {
 	last   int
 	tokens *[2]int
 	wait   *time.Duration
+	reply  int
 }
 
 func (m *metered) Stream(ctx context.Context, r llm.CompletionRequest, f func(string)) (out llm.CompletionResponse, err error) {
-	reserve := max(m.last, 2000) + maxReply
+	reserve := max(m.last, 2000) + m.reply
 	if err := m.c.tokens.take(reserve); err != nil {
 		return out, err
 	}
-	n := maxReply
+	n := m.reply
 	r.MaxTokens = &n
 	start := time.Now()
 	out, err = m.Client.Stream(ctx, r, f)
@@ -130,10 +137,14 @@ func init() {
 		if err != nil {
 			return fail(err)
 		}
+		reply, message := maxReply, bench.Persona+"\n\n"+t.Prompt
+		if strings.HasPrefix(t.ID, complexPrefix) {
+			d, reply, message = nil, maxReplyComplex, t.Prompt
+		}
 		var tokens [2]int
 		var wait time.Duration
 		cfg := agentloop.Config{
-			LLM: &metered{Client: inner, c: c, tokens: &tokens, wait: &wait}, Model: model, Channel: agentloop.ChannelTool, RequireScript: true,
+			LLM: &metered{Client: inner, c: c, tokens: &tokens, wait: &wait, reply: reply}, Model: model, Channel: agentloop.ChannelTool, RequireScript: true,
 			Sessions: agentloopmem.NewSessionStore(nil), Steps: agentloopmem.NewStepStore(), Policy: sandbox.PolicyFunc(func(context.Context, sandbox.Call) sandbox.Decision { return sandbox.Allow() }),
 			SandboxBuilder: builder{d, l.name == "python"}, MaxIterations: maxTurns, RunTimeout: 6 * time.Minute,
 		}
@@ -144,7 +155,7 @@ func init() {
 			}
 		}
 		start := time.Now()
-		res, err := agentloop.New(cfg).Run(ctx, agentloop.RunRequest{SessionID: "s", Message: bench.Persona + "\n\n" + t.Prompt, OnEvent: func(e agentloop.RunEvent) {
+		res, err := agentloop.New(cfg).Run(ctx, agentloop.RunRequest{SessionID: "s", Message: message, OnEvent: func(e agentloop.RunEvent) {
 			switch e.Type {
 			case "llm_call":
 				out.Turns++

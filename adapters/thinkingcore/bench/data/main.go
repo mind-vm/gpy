@@ -114,7 +114,9 @@ type client struct {
 
 const (
 	maxTurns = 12
-	maxReply = 8000 // with the thinking of the model
+	// maxReply is larger for the complex tasks: more thinking.
+	maxReplyComplex = 16000
+	maxReply        = 8000 // with the thinking of the model
 )
 
 func (c client) complete(ctx context.Context, model string, msgs []message, tool any, last int) (reply, error) {
@@ -254,13 +256,25 @@ func main() {
 	rpm := flag.Int("rpm", 100, "requests per minute; the account may send 120")
 	file := flag.String("out", "bench/data/results.jsonl", "results; finished runs are not repeated")
 	agent := flag.Bool("agent", false, "use the agent loop of thinking-core")
+	complex := flag.Bool("complex", false, "the tasks of complex.go, with -agent")
 	only := flag.Bool("show", false, "only show the results")
 	flag.Parse()
+	if *complex {
+		taskSet = func(_ *bench.Data, rep int) (out []bench.Task) {
+			for _, t := range complexTasks(rep) {
+				out = append(out, t.Task)
+			}
+			return out
+		}
+	}
 	if err := test(strings.Split(*models, ","), *url, *file, *reps, *limit, *parallel, *rpm, *agent, *only); err != nil {
 		fmt.Fprintln(os.Stderr, "data:", err)
 		os.Exit(1)
 	}
 }
+
+// taskSet is what a test asks.
+var taskSet = func(d *bench.Data, _ int) []bench.Task { return allTasks(d) }
 
 func load(file string) (out []result, err error) {
 	f, err := os.Open(file)
@@ -321,7 +335,7 @@ func test(models []string, url, file string, reps, limit, parallel, rpm int, age
 		skipped := 0
 		for rep := 1; rep <= reps; rep++ {
 			d := bench.Generate(uint64(rep))
-			for _, t := range allTasks(d) {
+			for _, t := range taskSet(d, rep) {
 				for _, model := range models {
 					for _, l := range langs { // side by side, so that a slow provider affects both
 						if done[(result{Lang: l.name, Model: model, Task: t.ID, Rep: rep}).key()] {
