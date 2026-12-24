@@ -1,11 +1,13 @@
 package vm
 
 import (
+	"context"
 	"math"
 	"math/big"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/mind-vm/gpy/internal/syntax"
@@ -109,30 +111,34 @@ func Modules() []string {
 	return out
 }
 
-// ModuleNames lists the public names of a built-in module.
+// ModuleNames lists the names a builtin module provides, or nil. The module
+// is loaded for that: only then the names of a star import are known.
 func ModuleNames(name string) []string {
-	if p := pylib[name]; p != nil {
-		var out []string
-		pm := p()
-		for i, g := range pm.src.Globals {
-			if pm.pre[i].ref == nil && !strings.HasPrefix(g, "_") {
-				out = append(out, g)
-			}
-		}
-		return out
+	if n, ok := moduleNameCache.Load(name); ok {
+		return n.([]string)
 	}
-	mk := stdlib[name]
-	if mk == nil {
+	if !HasModule(name) {
 		return nil
 	}
 	vm := New(Options{})
 	defer vm.Close()
-	m, err := mk(vm)
+	vm.prog = &Program{mods: map[string]*progModule{}}
+	vm.begin(context.Background())
+	m, err := vm.importModule(name)
 	if err != nil {
 		return nil
 	}
-	return moduleNames(m)
+	var out []string
+	for _, n := range moduleNames(m) {
+		if pylib[name] == nil || !strings.HasPrefix(n, "_") {
+			out = append(out, n)
+		}
+	}
+	moduleNameCache.Store(name, out)
+	return out
 }
+
+var moduleNameCache sync.Map
 
 var stdlib = map[string]func(vm *VM) (*Module, error){}
 

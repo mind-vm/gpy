@@ -289,7 +289,9 @@ print(busy["A"][1])
 			t.Error(d)
 		}
 	}
-	run(t, src, gpy.RunOptions{})
+	if _, err := run(t, src, gpy.RunOptions{}); err != nil {
+		t.Error(err)
+	}
 	d := gpy.Check("t.py", "import random\nv = 'a' if random.random() < 0.5 else 5\nv + 1", gpy.CheckOptions{})
 	if len(d) != 1 || d[0].Error || d[0].Code != "operator" {
 		t.Errorf("got %v, want a warning", d)
@@ -298,5 +300,26 @@ print(busy["A"][1])
 	d = gpy.Check("t.py", "def f(v: int | str) -> None:\n    v + 1\ndef g(v: dict | None) -> None:\n    v['a']", gpy.CheckOptions{})
 	if len(d) != 2 || !d[0].Error || !d[1].Error {
 		t.Errorf("got %v, want two errors", d)
+	}
+}
+
+// The checker must know every name a module has when it is imported.
+func TestCheckModuleNames(t *testing.T) {
+	mods := "bisect collections copy csv dataclasses datetime decimal enum functools heapq io itertools json math operator random re statistics string sys textwrap time typing zoneinfo"
+	for _, m := range strings.Fields(mods) {
+		res, err := run(t, "import "+m+"\n[n for n in dir("+m+") if not n.startswith('_')]", gpy.RunOptions{})
+		names, _ := res.Value.([]any)
+		if err != nil || len(names) == 0 {
+			t.Errorf("%s: no names, got %v, %v", m, res.Value, err)
+		}
+		src := "import " + m + "\n"
+		for _, n := range names {
+			src += fmt.Sprintf("print(%s.%s)\n", m, n)
+		}
+		for _, d := range gpy.Check("t.py", src, gpy.CheckOptions{}) {
+			if d.Error {
+				t.Errorf("%s: %s", m, d.Message)
+			}
+		}
 	}
 }
