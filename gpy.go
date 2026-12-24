@@ -1,0 +1,314 @@
+// Package gpy runs Python scripts written by AI agents inside a sandbox.
+//
+// A script has no access to files, the network, the environment or the host
+// process. The only way out are the host functions registered in a Host.
+// Compile checks and compiles a script once; the resulting Program is
+// immutable and can be run many times, also concurrently.
+package gpy
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"strings"
+	"time"
+
+	"github.com/mind-vm/gpy/internal/compile"
+	"github.com/mind-vm/gpy/internal/syntax"
+	"github.com/mind-vm/gpy/internal/vm"
+)
+
+// Limits bounds a run. Zero fields take the value of DefaultLimits; use
+// Unlimited to switch a limit off explicitly.
+type Limits struct {
+	Memory    int64         // live bytes held by the script
+	Steps     int64         // weighted instructions, independent of machine load
+	ExecTime  time.Duration // running time without host calls
+	Timeout   time.Duration // total time including host calls
+	Depth     int           // nested calls
+	Output    int           // bytes printed; more is dropped, see Result.Truncated
+	HostCalls int
+	Exchange  int64 // size of the arguments or result crossing the host boundary
+}
+
+// Unlimited switches off a numeric limit.
+const Unlimited = -1
+
+// DefaultLimits are the limits of a run that sets none.
+var DefaultLimits = Limits{
+	Memory:    64 << 20,
+	Steps:     200_000_000,
+	ExecTime:  2 * time.Second,
+	Timeout:   time.Minute,
+	Depth:     500,
+	Output:    256 << 10,
+	HostCalls: 1000,
+	Exchange:  8 << 20,
+}
+
+func pick[T int | int64 | time.Duration](v, def T) T {
+	switch {
+	case v == 0:
+		return def
+	case v < 0:
+		return 0
+	}
+	return v
+}
+
+func (l Limits) internal() vm.Limits {
+	d := DefaultLimits
+	return vm.Limits{Memory: pick(l.Memory, d.Memory), Steps: pick(l.Steps, d.Steps), ExecTime: pick(l.ExecTime, d.ExecTime),
+		Depth: min(pick(l.Depth, d.Depth), 100_000), Output: pick(l.Output, d.Output), HostCalls: pick(l.HostCalls, d.HostCalls),
+		Exchange: pick(l.Exchange, d.Exchange)}
+}
+
+type (
+	// Usage reports what a run consumed.
+	Usage = vm.Usage
+	// LimitError is returned when a limit stopped the run or the context
+	// was canceled. Scripts cannot catch it.
+	LimitError = vm.LimitError
+	// InternalError is a bug in gpy that was contained to one run.
+	InternalError = vm.InternalError
+	// SyntaxError is a syntax error with its position.
+	SyntaxError = syntax.Error
+	// TraceEntry is one line of a traceback.
+	TraceEntry = vm.TraceEntry
+	// HostCall records one call of a host function.
+	HostCall = vm.HostCall
+)
+
+// ScriptError is an uncaught Python exception.
+type ScriptError struct {
+	Type      string
+	Message   string
+	Traceback []TraceEntry // outermost call first
+}
+
+func (e *ScriptError) Error() string {
+	if e.Message == "" {
+		return e.Type
+	}
+	return e.Type + ": " + e.Message
+}
+
+// Format renders the error like the Python interpreter does.
+func (e *ScriptError) Format() string {
+	var b strings.Builder
+	b.WriteString("Traceback (most recent call last):\n")
+	for _, t := range e.Traceback {
+		fmt.Fprintf(&b, "  File \"%s\", line %d, in %s\n", t.File, t.Line, t.Func)
+	}
+	b.WriteString(e.Error())
+	return b.String()
+}
+
+// CompileOptions configure Compile.
+type CompileOptions struct {
+	// Modules holds the local modules a script may import: "a.py" for
+	// "import a", "p/__init__.py" or a plain directory for packages.
+	Modules fs.FS
+	// Host declares functions and modules provided by the application.
+	Host *Host
+}
+
+// Program is a compiled script with its local modules.
+type Program struct {
+	src    *compile.Program
+	linked *vm.Program
+}
+
+// Compile compiles a script and the local modules it imports.
+func Compile(name, src string, opt CompileOptions) (*Program, error) {
+	m, err := syntax.Parse(name, src)
+	if err != nil {
+		return nil, err
+	}
+	l := &loader{fsys: opt.Modules, host: opt.Host, seen: map[string]bool{}}
+	code, err := compile.Compile(m, "__main__", false, true)
+	if err != nil {
+		return nil, err
+	}
+	l.prog = &compile.Program{Main: code}
+	if err := l.imports(m, "__main__", false); err != nil {
+		return nil, err
+	}
+	return &Program{src: l.prog, linked: vm.Link(l.prog)}, nil
+}
+
+// Marshal serializes the program for later use with Load.
+func (p *Program) Marshal() []byte { return p.src.Marshal() }
+
+// Load reads a program written by Marshal. The checksum only detects damage:
+// never load data that users could have changed.
+func Load(b []byte) (*Program, error) {
+	p, err := compile.Unmarshal(b)
+	if err != nil {
+		return nil, err
+	}
+	return &Program{src: p, linked: vm.Link(p)}, nil
+}
+
+type loader struct {
+	fsys fs.FS
+	host *Host
+	prog *compile.Program
+	seen map[string]bool
+}
+
+const maxModules = 1000
+
+func (l *loader) imports(m *syntax.Module, name string, pkg bool) error {
+	for _, imp := range syntax.Imports(m, name, pkg) {
+		if err := l.load(imp); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (l *loader) load(name string) error {
+	parts := strings.Split(name, ".")
+	for i := range parts {
+		mod := strings.Join(parts[:i+1], ".")
+		if l.seen[mod] {
+			continue
+		}
+		l.seen[mod] = true
+		if l.fsys == nil || vm.HasModule(mod) || l.host != nil && l.host.modules[mod] != nil {
+			continue
+		}
+		base := strings.Join(parts[:i+1], "/")
+		file, pkg := base+".py", false
+		src, err := fs.ReadFile(l.fsys, file)
+		if errors.Is(err, fs.ErrNotExist) {
+			file, pkg = base+"/__init__.py", true
+			src, err = fs.ReadFile(l.fsys, file)
+			if errors.Is(err, fs.ErrNotExist) {
+				if st, e := fs.Stat(l.fsys, base); e == nil && st.IsDir() {
+					src, err = nil, nil // namespace package
+				}
+			}
+		}
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrInvalid) {
+				return nil // raises ModuleNotFoundError when executed
+			}
+			return fmt.Errorf("module %s: %w", mod, err)
+		}
+		if len(l.prog.Modules) >= maxModules {
+			return errors.New("too many modules")
+		}
+		m, err := syntax.Parse(file, string(src))
+		if err != nil {
+			return err
+		}
+		code, err := compile.Compile(m, mod, pkg, false)
+		if err != nil {
+			return err
+		}
+		l.prog.Modules = append(l.prog.Modules, code)
+		if err := l.imports(m, mod, pkg); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RunOptions configure a run.
+type RunOptions struct {
+	Limits Limits
+	// Inputs are bound as global variables before the script starts.
+	Inputs map[string]any
+	// Host provides the functions the script may call.
+	Host *Host
+	// Stdout receives printed text immediately. If nil, it is collected in
+	// Result.Output.
+	Stdout func(string)
+	// Now is the clock seen by the script. Default: the system clock.
+	Now func() time.Time
+	// Seed makes the random module reproducible.
+	Seed *uint64
+	// Observe receives a function reporting the memory use of the running
+	// script. It may only be called from host functions.
+	Observe func(func() MemoryUse)
+	// Sleep makes time.sleep wait. Otherwise it returns immediately.
+	Sleep bool
+}
+
+// MemoryUse is the memory use of a running script.
+type MemoryUse struct {
+	// Counted is the live memory at the last measurement plus everything
+	// allocated since. It is what the memory limit is compared with first.
+	Counted int64
+	measure func() int64
+}
+
+// Live measures the memory the script currently holds.
+func (m MemoryUse) Live() int64 { return m.measure() }
+
+// Result describes a finished run. It is also returned for failed runs, so
+// that the caller can see what the script already did.
+type Result struct {
+	// Value is the value of the last expression statement as plain Go data.
+	Value     any
+	Output    string
+	Truncated bool // output exceeded Limits.Output
+	Usage     Usage
+	HostCalls []HostCall
+}
+
+// Run executes the program in a new sandbox. The error is a *ScriptError,
+// *LimitError or *InternalError.
+func (p *Program) Run(ctx context.Context, opt RunOptions) (*Result, error) {
+	if t := pick(opt.Limits.Timeout, DefaultLimits.Timeout); t > 0 {
+		c, cancel := context.WithTimeout(ctx, t)
+		defer cancel()
+		ctx = c
+	}
+	res := &Result{}
+	var out strings.Builder
+	o := vm.Options{Limits: opt.Limits.internal(), Stdout: opt.Stdout, Now: opt.Now, Seed: opt.Seed, Sleep: opt.Sleep}
+	if o.Stdout == nil {
+		o.Stdout = func(s string) { out.WriteString(s) }
+	}
+	record := func(c *vm.HostCall) { res.HostCalls = append(res.HostCalls, *c) }
+	o.Globals = map[string]vm.Value{}
+	if opt.Host != nil {
+		opt.Host.bind(&o, record)
+	}
+	m := vm.New(o)
+	defer m.Close()
+	if opt.Observe != nil {
+		opt.Observe(func() MemoryUse { return MemoryUse{Counted: m.Counted(), measure: m.MeasureLive} })
+	}
+	v, err := func() (any, error) {
+		for n, x := range opt.Inputs {
+			v, err := m.FromGo(x)
+			if err != nil {
+				return nil, fmt.Errorf("input %q: %w", n, err)
+			}
+			o.Globals[n] = v
+		}
+		v, err := m.Run(ctx, p.linked)
+		if err != nil {
+			return nil, err
+		}
+		return m.ResultToGo(v)
+	}()
+	res.Value = v
+	res.Output = out.String()
+	res.Truncated = m.Truncated()
+	res.Usage = m.Usage()
+	var pe *vm.PyError
+	if errors.As(err, &pe) {
+		t, msg, tb := m.Describe(pe)
+		if t == "SystemExit" && (msg == "" || msg == "0" || msg == "None") {
+			return res, nil
+		}
+		err = &ScriptError{Type: t, Message: msg, Traceback: tb}
+	}
+	return res, err
+}

@@ -1,0 +1,5 @@
+*.gpyc
+/gpy
+*.test
+*.prof
+.DS_Store
