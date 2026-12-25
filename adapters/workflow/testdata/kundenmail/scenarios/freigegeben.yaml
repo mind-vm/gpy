@@ -1,0 +1,19 @@
+name: freigegeben
+workflow: kundenmail
+input: { von: "ada@example.org", betreff: "Tasse kaputt", text: "Bestellung B-17 kam zerbrochen an." }
+agents:
+  einordnen: { returns: { art: reklamation, bestellnummer: "B-17", zusammenfassung: "Tasse zerbrochen" } }
+  antwort: { returns: { text: "Das tut uns leid." } }
+answers:
+  approvals: { "approve:kundenservice": approve }
+criteria: [K1, K3]
+expect:
+  status: completed
+  stages: [einordnen, erfassen, antworten]
+  output: { status: beantwortet, fall: F-0001 }
+  approvals:
+    - { call: "approve:kundenservice", roles: [kundenservice] }
+  calls:
+    - { call: createComplaint, count: 1 }
+  effects:
+    - { call: sendMail, target: "ada@example.org", count: 1 }

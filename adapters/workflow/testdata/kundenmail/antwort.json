@@ -1,0 +1,7 @@
+{
+  "id": "antwort",
+  "description": "Schreibt den Entwurf einer Antwort auf eine Reklamation.",
+  "model": "antwort",
+  "system_prompt": "Du schreibst eine kurze, höfliche Antwort auf eine Reklamation. Versprich nichts, was nicht im Auftrag steht.",
+  "output_schema": { "type": "object", "required": ["text"], "properties": { "text": { "type": "string" } } }
+}

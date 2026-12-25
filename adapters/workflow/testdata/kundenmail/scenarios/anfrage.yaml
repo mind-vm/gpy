@@ -1,0 +1,10 @@
+name: anfrage
+workflow: kundenmail
+input: { von: "ada@example.org", betreff: "Öffnungszeiten", text: "Haben Sie samstags offen?" }
+agents:
+  einordnen: { returns: { art: anfrage, zusammenfassung: "Fragt nach Öffnungszeiten" } }
+criteria: [K1]
+expect:
+  status: completed
+  output: { status: "nicht zuständig", art: anfrage }
+  never: [createComplaint, sendMail]

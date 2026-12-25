@@ -1,6 +1,6 @@
 # Workflows für thinking-core in Python (Prototyp)
 
-Die Workflow-Engine von [thinking-core](https://github.com/mind-vm/thinking-core) führt damit Workflows aus, die in Python geschrieben sind: prüfen, veröffentlichen, starten, simulieren, als Ablaufbild mit Live-Stand zeigen und auf eine neue Version umziehen. **Noch nicht für Python:** Bearbeiten im Ablaufbild, Blueprint und Vorschläge des Assistenten.
+Die Workflow-Engine von [thinking-core](https://github.com/mind-vm/thinking-core) führt damit Workflows aus, die in Python geschrieben sind: prüfen, veröffentlichen, starten, simulieren, als Ablaufbild mit Live-Stand zeigen vom Assistenten vorschlagen lassen und auf eine neue Version umziehen. **Nur für JavaScript:** Bearbeiten im Ablaufbild und Blueprint.
 
 ```python
 from workflow import AgentError, WorkflowTimeout, agent, all_of, approve, correlate, signal, stage, when
@@ -60,10 +60,19 @@ Was ein Bild nicht zeigen könnte, lehnt schon die Prüfung ab, mit Zeile und Vo
 - **Neustart:** immer `return continue_as_new(...)`.
 - **Funktionen der Anwendung** werden nicht außerhalb von `workflow()` aufgerufen.
 
+## Der Assistent schreibt Python
+
+Mit `Authoring: &engine.Authoring{Packs: ..., Language: "python"}` schreibt der Assistent von thinking-core neue Workflows in Python. Was er über die Sprache weiß, steht in [guide.txt](guide.txt), dazu kommen die Agenten, Funktionen und Rollen des Mandanten ([Beispiel](testdata/catalog.golden.txt)).
+
+Die Engine prüft den Vorschlag wie jeden anderen: Szenarien, Kriterien, Abdeckung und **Gegenproben**. Das sind Kopien mit einem absichtlichen Fehler: Bedingung umgekehrt, Grenze um eins verschoben, Freigabe immer erteilt, Wirkung nach außen weggelassen. Merkt kein Szenario den Fehler, ist der Vorschlag blockiert.
+
+Einen ganzen Durchlauf zeigt das Beispiel [Kundenmail](testdata/kundenmail): Mail einordnen, Reklamation erfassen, Antwort freigeben lassen, senden.
+
 ## Getestet
 
 - **Beispiel Rechnungsfreigabe:** Die acht Szenarien von thinking-core laufen unverändert. Die Berichte sind bis auf Positionen und den Programmtext gleich, ebenso das Ablaufbild und die Kästen, durch die die Läufe gehen.
 - **Elf Szenarien der Engine**, unter anderem Freigabe, Fristen, `all_of`, `race`, Signale: ebenso.
+- **Vorschläge:** Für die Rechnungsfreigabe urteilt die Engine in beiden Sprachen gleich, auch wenn ein Szenario fehlt. Die Kundenmail geht von den Kriterien über einen blockierten Entwurf bis zur Veröffentlichung.
 - **Echte Engine mit Postgres:** Das Beispiel läuft über Freigabe und Zahlung, jeweils mit einem neuen Worker dazwischen. Rechnung und Mail gibt es genau einmal, und der Live-Stand gleicht an jeder Station dem der JavaScript-Fassung.
 - **Geschwindigkeit** (M1 Max): Ein Lauf bis zum nächsten Warten dauert in der Simulation rund 2,5 ms, in JavaScript rund 1 ms. Ein Worker merkt sich übersetzte Skripte. Mit 200 Workflows gleichzeitig auf der Engine war kein Unterschied messbar.
 
@@ -77,6 +86,6 @@ go test . && go test -run xxx -bench .
 
 ## Noch offen
 
-- **Bearbeiten im Ablaufbild und Blueprint** gibt es nur für JavaScript, ebenso Vorschläge des Assistenten.
+- **Bearbeiten im Ablaufbild und Blueprint** gibt es nur für JavaScript.
 - **Mandanten:** Der Pool bekommt noch keinen Mandanten, `TenantConcurrent` und ähnliche Grenzen wirken also nicht.
 - **Ganze Zahlen über 2^53** lehnen Funktionen der Engine ab, weil sie durch JavaScript gehen.

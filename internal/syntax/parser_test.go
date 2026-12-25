@@ -2,6 +2,7 @@ package syntax
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -33,6 +34,24 @@ func FuzzParse(f *testing.F) {
 	f.Add("match x:\n  case {'a': [1, *r], **k} if r: pass\n  case A(b=1) | None as z: pass\n")
 	f.Add("with (a as b, c): x[1:2, ::3] = lambda *a: (yield)")
 	f.Fuzz(func(t *testing.T, s string) { Parse("f.py", s) })
+}
+
+func TestEndsOfArguments(t *testing.T) {
+	_, ends, err := ParseEnds("a", "f((a) >= 1 <\n  b, k=(c))")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var args, ops []string
+	for _, a := range ends.Arg {
+		args = append(args, fmt.Sprint(a))
+	}
+	for _, o := range ends.Op {
+		ops = append(ops, fmt.Sprint(o))
+	}
+	sort.Strings(args)
+	if s := fmt.Sprint(args, ops); s != "[[{1 3} {2 4}] [{2 8} {2 11}]] [[{1 7} {1 12}]]" {
+		t.Error(s)
+	}
 }
 
 func TestEnds(t *testing.T) {
