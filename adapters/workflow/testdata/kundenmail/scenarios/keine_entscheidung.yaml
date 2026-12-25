@@ -1,0 +1,13 @@
+name: keine_entscheidung
+workflow: kundenmail
+input: { von: "ada@example.org", betreff: "Tasse kaputt", text: "Meine Tasse kam zerbrochen an." }
+agents:
+  einordnen: { returns: { art: reklamation, zusammenfassung: "Tasse zerbrochen" } }
+  antwort: { returns: { text: "Das tut uns leid." } }
+answers:
+  approvals: { "approve:kundenservice": expire }
+criteria: [K2]
+expect:
+  status: completed
+  output: { status: offen, fall: F-0001 }
+  never: [sendMail]

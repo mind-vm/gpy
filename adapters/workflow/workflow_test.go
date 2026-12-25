@@ -184,19 +184,7 @@ func read(t *testing.T, file ...string) string {
 func TestRechnungsfreigabe(t *testing.T) {
 	o := options(t)
 	example := filepath.Join(engineDir, "examples", "rechnungsfreigabe")
-	dir := t.TempDir()
-	for _, f := range []string{"klassifizieren.json", "anschreiben.json"} {
-		write(t, filepath.Join(dir, f), read(t, example, f))
-	}
-	var def map[string]any
-	if err := json.Unmarshal([]byte(read(t, example, "rechnungsfreigabe.json")), &def); err != nil {
-		t.Fatal(err)
-	}
-	def["language"], def["code_file"] = "python", "workflow.py"
-	b, _ := json.Marshal(def)
-	write(t, filepath.Join(dir, "rechnungsfreigabe.json"), string(b))
-	write(t, filepath.Join(dir, "workflow.py"), read(t, "testdata", "rechnungsfreigabe", "workflow.py"))
-
+	dir := pythonExample(t)
 	scenarios := filepath.Join(example, "scenarios")
 	js := simulate(t, o, "--definitions", example, "--scenario", scenarios)
 	py := simulate(t, o, "--definitions", dir, "--scenario", scenarios)

@@ -1,7 +1,7 @@
 // Package workflow lets the workflow engine of thinking-core run workflows
 // written in Python.
 //
-// It is an early stage: proposals of the assistant are missing. A workflow is
+// It is an early stage. A workflow is
 // a function workflow(input) that uses the vocabulary of module workflow, see
 // workflow.py. It runs inside the sandbox of the engine, so every call passes
 // the same gate, policy, approvals and replay as one from JavaScript.

@@ -30,9 +30,11 @@ type parser struct {
 // Ends tells where parts of a script end. The tree has only the starts, as
 // running a script needs no more.
 type Ends struct {
-	Stmt map[Stmt]Pos // after the last character of a statement
-	Head map[Stmt]Pos // by the first statement of a block: after the colon before it
-	Expr map[Expr]Pos // of calls and lambdas
+	Stmt map[Stmt]Pos       // after the last character of a statement
+	Head map[Stmt]Pos       // by the first statement of a block: after the colon before it
+	Expr map[Expr]Pos       // of calls and lambdas
+	Arg  map[Expr][2]Pos    // from where to where: arguments of calls, with their parentheses
+	Op   map[*Compare][]Pos // where the operators begin
 }
 
 // end is the position after the last token that is part of the code.
@@ -49,6 +51,12 @@ func (p *parser) end() Pos {
 	return Pos{t.pos.Line, t.pos.Col + int32(len(s))}
 }
 
+func (p *parser) argument(x Expr, from Pos) {
+	if p.ends != nil {
+		p.ends.Arg[x] = [2]Pos{from, p.end()}
+	}
+}
+
 func (p *parser) ended(x Expr) {
 	if p.ends != nil {
 		p.ends.Expr[x] = p.end()
@@ -60,7 +68,7 @@ func Parse(file, src string) (m *Module, err error) { return parse(file, src, ni
 
 // ParseEnds is Parse with the ends of statements, calls and lambdas.
 func ParseEnds(file, src string) (*Module, *Ends, error) {
-	e := &Ends{Stmt: map[Stmt]Pos{}, Head: map[Stmt]Pos{}, Expr: map[Expr]Pos{}}
+	e := &Ends{Stmt: map[Stmt]Pos{}, Head: map[Stmt]Pos{}, Expr: map[Expr]Pos{}, Arg: map[Expr][2]Pos{}, Op: map[*Compare][]Pos{}}
 	m, err := parse(file, src, e)
 	return m, e, err
 }
@@ -1209,14 +1217,19 @@ func (p *parser) not() Expr {
 		return &UnaryOp{t.pos, Not, p.not()}
 	}
 	x := p.binary(3)
+	at := p.cur().pos
 	op, ok := p.cmpOp()
 	if !ok {
 		return x
 	}
 	c := &Compare{Pos: t.pos, L: x}
 	for ok {
+		if p.ends != nil {
+			p.ends.Op[c] = append(p.ends.Op[c], at)
+		}
 		c.Ops = append(c.Ops, op)
 		c.Rest = append(c.Rest, p.binary(3))
+		at = p.cur().pos
 		op, ok = p.cmpOp()
 	}
 	return c
@@ -1471,7 +1484,9 @@ func (p *parser) callArgs() ([]Expr, []Keyword) {
 			}
 			seen[t.text] = true
 			p.i += 2
+			from := p.cur().pos
 			kw = append(kw, Keyword{t.text, p.expr()})
+			p.argument(kw[len(kw)-1].Val, from)
 		default:
 			x := p.namedExpr()
 			if p.isKw("for") || p.isKw("async") {
@@ -1487,6 +1502,7 @@ func (p *parser) callArgs() ([]Expr, []Keyword) {
 				p.fail(t.pos, "positional argument follows keyword argument")
 			}
 			args = append(args, x)
+			p.argument(x, t.pos)
 		}
 		if !p.op(",") {
 			break
