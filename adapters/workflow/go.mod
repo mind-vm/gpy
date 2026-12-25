@@ -12,8 +12,8 @@ require (
 	github.com/mind-vm/goja v0.0.0-20261225082531-4cd37de490d8
 	github.com/mind-vm/gpy v0.1.1
 	github.com/mind-vm/gpy/adapters/thinkingcore v0.0.0-00010101000000-000000000000
-	github.com/mind-vm/thinking-core v0.16.2-0.20261225132742-34f6cff9d0bc
-	github.com/mind-vm/thinking-core/workflow v0.15.1-0.20261225132742-34f6cff9d0bc
+	github.com/mind-vm/thinking-core v0.16.2-0.20261225135258-735be849245e
+	github.com/mind-vm/thinking-core/workflow v0.15.1-0.20261225135258-735be849245e
 )
 
 require (
