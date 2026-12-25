@@ -136,6 +136,16 @@ func parseSignature(signature string) (*hostFunc, error) {
 	return &hostFunc{name: def.Name, def: def, sig: strings.TrimSuffix(src, " pass\n") + " ..."}, nil
 }
 
+type sitesKey struct{}
+
+// CallSites tells a host function from where it was called: the call itself
+// first, then the calls of the functions around it. ctx is the context the
+// host function was given.
+func CallSites(ctx context.Context) []Site {
+	s, _ := ctx.Value(sitesKey{}).([]Site)
+	return s
+}
+
 func newHostFunc(signature string, fn any) (*hostFunc, error) {
 	f, err := parseSignature(signature)
 	if err != nil {
@@ -176,7 +186,7 @@ func newHostFunc(signature string, fn any) (*hostFunc, error) {
 		}
 		in := make([]reflect.Value, 0, t.NumIn())
 		if first == 1 {
-			in = append(in, reflect.ValueOf(ctx))
+			in = append(in, reflect.ValueOf(context.WithValue(ctx, sitesKey{}, c.Sites)))
 		}
 		for i, x := range vals {
 			dst := reflect.New(t.In(first + i)).Elem()

@@ -17,7 +17,7 @@ import (
 // the text.
 var words = map[string]bool{
 	"agent": true, "signal": true, "stage": true, "when": true,
-	"approve": false, "all_of": false, "race": false, "correlate": false, "continue_as_new": false, "version": false,
+	"approve": true, "all_of": false, "race": false, "correlate": false, "continue_as_new": false, "version": false,
 }
 
 // errorNames are the exceptions of the vocabulary; they may be used as values.
@@ -26,10 +26,8 @@ var errorNames = []string{"WorkflowTimeout", "AgentError"}
 var signalName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
 // Check implements engine.Language. A name of the vocabulary has to be what it
-// says: imported under its own name, never assigned, and only called.
-//
-// It does not yet refuse everything a diagram could not show, such as a call
-// that waits inside a helper function. That comes with the diagram.
+// says: imported under its own name, never assigned, and only called. It
+// also refuses what a diagram could not show, see place.
 func (p *Python) Check(code string, agents map[string]bool) error {
 	_, err := p.check(code, agents)
 	return err
@@ -63,6 +61,7 @@ func (p *Python) check(code string, agents map[string]bool) ([]string, error) {
 	}
 	c := &checker{agents: agents, signals: []string{}}
 	c.module(m)
+	c.outside(m, p.functions(m, assigned(m)))
 	if c.err != nil {
 		return nil, c.err
 	}
@@ -76,12 +75,7 @@ func (p *Python) check(code string, agents map[string]bool) ([]string, error) {
 }
 
 func (c *checker) module(m *syntax.Module) {
-	var main *syntax.FunctionDef
-	for _, s := range m.Body {
-		if f, ok := s.(*syntax.FunctionDef); ok && f.Name == entry {
-			main = f
-		}
-	}
+	main := mainOf(m)
 	if main == nil {
 		c.reject(syntax.Pos{Line: 1}, "a workflow is a function: def %s(input):", entry)
 		return
@@ -91,6 +85,7 @@ func (c *checker) module(m *syntax.Module) {
 		return
 	}
 	syntax.Walk(m.Body, c.stmt)
+	c.place(m, main)
 }
 
 // bind refuses a name that would hide one of the vocabulary.

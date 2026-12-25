@@ -1,7 +1,7 @@
 // Package workflow lets the workflow engine of thinking-core run workflows
 // written in Python.
 //
-// It is an early stage: diagrams and proposals are missing. A workflow is
+// It is an early stage: proposals of the assistant are missing. A workflow is
 // a function workflow(input) that uses the vocabulary of module workflow, see
 // workflow.py. It runs inside the sandbox of the engine, so every call passes
 // the same gate, policy, approvals and replay as one from JavaScript.
@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"regexp"
 	"strings"
 	"testing/fstest"
 
@@ -29,10 +30,10 @@ import (
 var vocabulary []byte
 
 const (
-	module     = "workflow" // what scripts import
-	engineName = "wf"       // the engine's functions, only for the vocabulary
-	entry      = "workflow" // the function of the script
-	fileName   = "workflow.py"
+	module     = "workflow"  // what scripts import
+	engineName = "wf"        // the engine's functions, only for the vocabulary
+	entry      = "workflow"  // the function of the script
+	fileName   = "script.py" // not that of the vocabulary: positions are told apart by it
 )
 
 // builtin are the functions behind the vocabulary. A trailing None is left
@@ -104,9 +105,14 @@ func (p *Python) Name() string { return "Python" }
 // Scripts implements engine.Language.
 func (p *Python) Scripts() agentloop.Language { return p }
 
-// Program implements engine.Language. The author's code stays as it is, so
-// that lines in messages are the author's; Run adds the call.
-func (p *Python) Program(code string) string { return code }
+// defName finds the Python name of a function.
+var defName = regexp.MustCompile(`^\s*def\s+(\w+)`)
+
+// before is the line the engine expects before the author's code.
+const before = "# workflow\n"
+
+// Program implements engine.Language. Run adds the call.
+func (p *Python) Program(code string) string { return before + code }
 
 // Run implements agentloop.Language: one run of a workflow, from its start
 // until it ends or waits.
@@ -166,7 +172,7 @@ func (p *Python) API(*sandbox.Sandbox) string   { return "" }
 func (p *Python) Extract(string) (string, bool) { return "", false }
 func (p *Python) Shape(json.RawMessage) string  { return "" }
 
-// explain names the line of the script an error comes from. Errors of the
+// explain names the line of the author's code an error comes from. Errors of the
 // sandbox, such as a suspension, stay as they are.
 func explain(err error, code string) error {
 	var se *gpy.ScriptError
@@ -176,7 +182,7 @@ func explain(err error, code string) error {
 	last := strings.Count(code, "\n") + 1
 	for i := len(se.Traceback) - 1; i >= 0; i-- {
 		if t := se.Traceback[i]; t.File == fileName && t.Func != "<module>" && t.Line <= last {
-			return fmt.Errorf("%s (line %d)", se.Error(), t.Line)
+			return fmt.Errorf("%s (line %d)", se.Error(), t.Line-1)
 		}
 	}
 	return errors.New(se.Error())

@@ -1,4 +1,5 @@
-package flow
+// Package text writes expressions as Python or in plain words.
+package text
 
 import (
 	"fmt"
@@ -33,23 +34,23 @@ var (
 		Each: "für jedes", While: "solange", Forever: "immer wieder", For: "für", If: "wenn", Yes: "ja", No: "nein", Next: "je Durchlauf", Set: "ist gesetzt", Done: "fertig", Try: "versuchen", OK: "ohne Fehler", Error: "Fehler", Else: "sonst", Return: "Ergebnis", Raise: "Abbruch mit Fehler"}
 )
 
-// printer writes expressions as Python, or in plain words if words is set.
-type printer struct {
-	words *Words
-	item  string // plain: the loop variable whose name is left out
+// Printer writes expressions as Python, or in plain words if words is set.
+type Printer struct {
+	Words *Words
+	Item  string // plain: the loop variable whose name is left out
 	// names are the variables of the script. A field with such a name keeps
 	// the loop variable in front: they are not the same.
-	names map[string]bool
+	Names map[string]bool
 	quote byte // in an f-string: the quote for texts
 }
 
 // Precedence, weakest first.
 const (
-	pAny = iota
+	Any = iota
 	pTest
 	pOr
 	pAnd
-	pNot
+	Not
 	pCompare
 	pBitOr
 	pBitXor
@@ -80,17 +81,17 @@ func opPrec(o syntax.Op) int {
 	return pTerm
 }
 
-func (p printer) list(xs []syntax.Expr) string {
+func (p Printer) list(xs []syntax.Expr) string {
 	s := make([]string, len(xs))
 	for i, x := range xs {
-		s[i] = p.expr(x, pTest)
+		s[i] = p.Expr(x, pTest)
 	}
 	return strings.Join(s, ", ")
 }
 
-func (p printer) str(s string) string {
-	if p.words != nil {
-		return p.words.Quotes[0] + s + p.words.Quotes[1]
+func (p Printer) str(s string) string {
+	if p.Words != nil {
+		return p.Words.Quotes[0] + s + p.Words.Quotes[1]
 	}
 	q := p.quote
 	if q == 0 {
@@ -108,8 +109,8 @@ func escape(s string, quote byte) string {
 	return s
 }
 
-func (p printer) op(o syntax.Op) string {
-	if p.words != nil {
+func (p Printer) op(o syntax.Op) string {
+	if p.Words != nil {
 		switch o {
 		case syntax.Eq, syntax.Is:
 			return "="
@@ -122,40 +123,40 @@ func (p printer) op(o syntax.Op) string {
 		case syntax.Mul:
 			return "×"
 		case syntax.In:
-			return p.words.In
+			return p.Words.In
 		case syntax.NotIn:
-			return p.words.NotIn
+			return p.Words.NotIn
 		case syntax.Not:
-			return p.words.Not
+			return p.Words.Not
 		}
 	}
 	return o.String()
 }
 
-func (p printer) word(python, plain string) string {
-	if p.words != nil {
+func (p Printer) word(python, plain string) string {
+	if p.Words != nil {
 		return plain
 	}
 	return python
 }
 
 // field returns the name of a field that is read with a constant key.
-func (p printer) field(x, key syntax.Expr) (string, bool) {
+func (p Printer) field(x, key syntax.Expr) (string, bool) {
 	k, ok := key.(*syntax.Const)
-	if !ok || p.words == nil {
+	if !ok || p.Words == nil {
 		return "", false
 	}
 	s, ok := k.Val.(string)
 	if !ok || s == "" {
 		return "", false
 	}
-	if n, ok := x.(*syntax.Name); ok && n.ID == p.item && !p.names[s] {
+	if n, ok := x.(*syntax.Name); ok && n.ID == p.Item && !p.Names[s] {
 		return s, true
 	}
-	return p.expr(x, pAtom) + "." + s, true
+	return p.Expr(x, pAtom) + "." + s, true
 }
 
-func (p printer) expr(x syntax.Expr, min int) string {
+func (p Printer) Expr(x syntax.Expr, min int) string {
 	s, prec := p.print(x)
 	if prec < min {
 		return "(" + s + ")"
@@ -164,19 +165,19 @@ func (p printer) expr(x syntax.Expr, min int) string {
 }
 
 // condition writes an expression of which only true or false matters.
-func (p printer) condition(x syntax.Expr) string {
-	s := p.expr(x, pNot)
+func (p Printer) Condition(x syntax.Expr) string {
+	s := p.Expr(x, Not)
 	switch x.(type) {
 	case *syntax.Name, *syntax.Subscript, *syntax.Attribute:
-		if p.words != nil {
-			s += " " + p.words.Set
+		if p.Words != nil {
+			s += " " + p.Words.Set
 		}
 	}
 	return s
 }
 
-func (p printer) print(x syntax.Expr) (string, int) {
-	w := p.words
+func (p Printer) print(x syntax.Expr) (string, int) {
+	w := p.Words
 	if w == nil {
 		w = &Words{For: "for", If: "if", Else: "else", And: "and", Or: "or", Not: "not", None: "None", True: "True", False: "False"}
 	}
@@ -194,14 +195,14 @@ func (p printer) print(x syntax.Expr) (string, int) {
 	case *syntax.BinOp:
 		n := opPrec(x.Op)
 		if x.Op == syntax.Pow {
-			return p.expr(x.L, pAtom) + " ** " + p.expr(x.R, pUnary), n
+			return p.Expr(x.L, pAtom) + " ** " + p.Expr(x.R, pUnary), n
 		}
-		return p.expr(x.L, n) + " " + p.op(x.Op) + " " + p.expr(x.R, n+1), n
+		return p.Expr(x.L, n) + " " + p.op(x.Op) + " " + p.Expr(x.R, n+1), n
 	case *syntax.UnaryOp:
 		if x.Op == syntax.Not {
-			return w.Not + " " + p.expr(x.X, pNot), pNot
+			return w.Not + " " + p.Expr(x.X, Not), Not
 		}
-		return x.Op.String() + p.expr(x.X, pUnary), pUnary
+		return x.Op.String() + p.Expr(x.X, pUnary), pUnary
 	case *syntax.BoolOp:
 		n, word := pOr, w.Or
 		if x.And {
@@ -209,13 +210,13 @@ func (p printer) print(x syntax.Expr) (string, int) {
 		}
 		s := make([]string, len(x.Vals))
 		for i, v := range x.Vals {
-			s[i] = p.expr(v, n+1)
+			s[i] = p.Expr(v, n+1)
 		}
 		return strings.Join(s, " "+word+" "), n
 	case *syntax.Compare:
-		s := p.expr(x.L, pBitOr)
+		s := p.Expr(x.L, pBitOr)
 		for i, o := range x.Ops {
-			s += " " + p.op(o) + " " + p.expr(x.Rest[i], pBitOr)
+			s += " " + p.op(o) + " " + p.Expr(x.Rest[i], pBitOr)
 		}
 		return s, pCompare
 	case *syntax.Call:
@@ -230,23 +231,23 @@ func (p printer) print(x syntax.Expr) (string, int) {
 				s = append(s, p.comp(g)) // needs no second parentheses
 				continue
 			}
-			s = append(s, p.expr(a, pTest))
+			s = append(s, p.Expr(a, pTest))
 		}
 		for _, k := range x.Kw {
 			if k.Name == "" {
-				s = append(s, "**"+p.expr(k.Val, pBitOr))
+				s = append(s, "**"+p.Expr(k.Val, pBitOr))
 			} else {
-				s = append(s, k.Name+p.word("=", ": ")+p.expr(k.Val, pTest))
+				s = append(s, k.Name+p.word("=", ": ")+p.Expr(k.Val, pTest))
 			}
 		}
-		return p.expr(x.Fn, pAtom) + "(" + strings.Join(s, ", ") + ")", pAtom
+		return p.Expr(x.Fn, pAtom) + "(" + strings.Join(s, ", ") + ")", pAtom
 	case *syntax.Attribute:
 		if c, ok := x.X.(*syntax.Const); ok {
 			if _, ok := c.Val.(string); !ok { // 1.real is not Python
-				return "(" + p.expr(x.X, pAny) + ")." + x.Name, pAtom
+				return "(" + p.Expr(x.X, Any) + ")." + x.Name, pAtom
 			}
 		}
-		return p.expr(x.X, pAtom) + "." + x.Name, pAtom
+		return p.Expr(x.X, pAtom) + "." + x.Name, pAtom
 	case *syntax.Subscript:
 		if s, ok := p.field(x.X, x.Idx); ok {
 			return s, pAtom
@@ -255,15 +256,15 @@ func (p printer) print(x syntax.Expr) (string, int) {
 		if t, ok := x.Idx.(*syntax.Tuple); ok && len(t.Elts) > 0 {
 			idx = p.elems(t.Elts)
 		} else {
-			idx = p.expr(x.Idx, pAny)
+			idx = p.Expr(x.Idx, Any)
 		}
-		return p.expr(x.X, pAtom) + "[" + idx + "]", pAtom
+		return p.Expr(x.X, pAtom) + "[" + idx + "]", pAtom
 	case *syntax.Slice:
 		part := func(x syntax.Expr) string {
 			if x == nil {
 				return ""
 			}
-			return p.expr(x, pTest)
+			return p.Expr(x, pTest)
 		}
 		s := part(x.Lo) + ":" + part(x.Hi)
 		if x.Step != nil {
@@ -280,9 +281,9 @@ func (p printer) print(x syntax.Expr) (string, int) {
 		s := make([]string, len(x.Vals))
 		for i, v := range x.Vals {
 			if x.Keys[i] == nil {
-				s[i] = "**" + p.expr(v, pBitOr)
+				s[i] = "**" + p.Expr(v, pBitOr)
 			} else {
-				s[i] = p.expr(x.Keys[i], pTest) + ": " + p.expr(v, pTest)
+				s[i] = p.Expr(x.Keys[i], pTest) + ": " + p.Expr(v, pTest)
 			}
 		}
 		return "{" + strings.Join(s, ", ") + "}", pAtom
@@ -297,30 +298,30 @@ func (p printer) print(x syntax.Expr) (string, int) {
 		return b[0] + p.comp(x) + b[1], pAtom
 	case *syntax.Lambda:
 		s := "lambda"
-		if a := p.args(x.Args); a != "" {
+		if a := p.Args(x.Args); a != "" {
 			s += " " + a
 		}
-		return s + ": " + p.expr(x.Body, pTest), pTest
+		return s + ": " + p.Expr(x.Body, pTest), pTest
 	case *syntax.IfExp:
-		return p.expr(x.Then, pOr) + " " + w.If + " " + p.expr(x.Cond, pOr) + " " + w.Else + " " + p.expr(x.Else, pTest), pTest
+		return p.Expr(x.Then, pOr) + " " + w.If + " " + p.Expr(x.Cond, pOr) + " " + w.Else + " " + p.Expr(x.Else, pTest), pTest
 	case *syntax.NamedExpr:
-		return "(" + x.Target.ID + " := " + p.expr(x.Val, pTest) + ")", pAtom
+		return "(" + x.Target.ID + " := " + p.Expr(x.Val, pTest) + ")", pAtom
 	case *syntax.Starred:
-		return "*" + p.expr(x.X, pBitOr), pTest
+		return "*" + p.Expr(x.X, pBitOr), pTest
 	case *syntax.Yield:
 		s := "yield"
 		if x.From {
 			s += " from"
 		}
 		if x.X != nil {
-			s += " " + p.expr(x.X, pTest)
+			s += " " + p.Expr(x.X, pTest)
 		}
 		return "(" + s + ")", pAtom
 	}
 	return "...", pAtom
 }
 
-func (p printer) elems(xs []syntax.Expr) string {
+func (p Printer) elems(xs []syntax.Expr) string {
 	s := p.list(xs)
 	if len(xs) == 1 {
 		s += ","
@@ -328,7 +329,7 @@ func (p printer) elems(xs []syntax.Expr) string {
 	return s
 }
 
-func (p printer) constant(v any, w *Words) (string, int) {
+func (p Printer) constant(v any, w *Words) (string, int) {
 	switch v := v.(type) {
 	case nil:
 		return w.None, pAtom
@@ -369,9 +370,9 @@ func (p printer) constant(v any, w *Words) (string, int) {
 	return "...", pAtom
 }
 
-func (p printer) joined(x *syntax.JoinedStr) string {
-	if p.words != nil {
-		return p.words.Quotes[0] + p.parts(x, 0) + p.words.Quotes[1]
+func (p Printer) joined(x *syntax.JoinedStr) string {
+	if p.Words != nil {
+		return p.Words.Quotes[0] + p.parts(x, 0) + p.Words.Quotes[1]
 	}
 	q := byte('"')
 	if p.quote == '"' {
@@ -380,7 +381,7 @@ func (p printer) joined(x *syntax.JoinedStr) string {
 	return "f" + string(q) + p.parts(x, q) + string(q)
 }
 
-func (p printer) parts(x *syntax.JoinedStr, quote byte) string {
+func (p Printer) parts(x *syntax.JoinedStr, quote byte) string {
 	var b strings.Builder
 	in := p
 	in.quote = '\''
@@ -391,17 +392,17 @@ func (p printer) parts(x *syntax.JoinedStr, quote byte) string {
 		switch y := y.(type) {
 		case *syntax.Const:
 			s, _ := y.Val.(string)
-			if p.words == nil {
+			if p.Words == nil {
 				s = strings.NewReplacer("{", "{{", "}", "}}").Replace(escape(s, quote))
 			}
 			b.WriteString(s)
 		case *syntax.FormattedValue:
-			s := in.expr(y.X, pTest)
+			s := in.Expr(y.X, pTest)
 			if strings.HasPrefix(s, "{") {
 				s = " " + s
 			}
 			b.WriteString("{" + s)
-			if p.words == nil {
+			if p.Words == nil {
 				if y.Conv != 0 {
 					b.WriteString("!" + string(y.Conv))
 				}
@@ -416,39 +417,39 @@ func (p printer) parts(x *syntax.JoinedStr, quote byte) string {
 }
 
 // comp writes a comprehension without its brackets.
-func (p printer) comp(x *syntax.Comp) string {
+func (p Printer) comp(x *syntax.Comp) string {
 	in := p
-	in.item = itemOf(x)
+	in.Item = ItemOf(x)
 	word := [3]string{" for ", " in ", " if "}
-	if p.words != nil {
-		word = [3]string{" " + p.words.For + " ", " " + p.words.In + " ", " " + p.words.If + " "}
+	if p.Words != nil {
+		word = [3]string{" " + p.Words.For + " ", " " + p.Words.In + " ", " " + p.Words.If + " "}
 	}
-	s := in.expr(x.Elt, pTest)
+	s := in.Expr(x.Elt, pTest)
 	if x.Kind == syntax.CompDict {
-		s += ": " + in.expr(x.Val, pTest)
+		s += ": " + in.Expr(x.Val, pTest)
 	}
 	for i, g := range x.Gens {
 		from := in
 		if i == 0 {
 			from = p
 		}
-		s += word[0] + p.target(g.Target) + word[1] + from.expr(g.Iter, pOr)
+		s += word[0] + p.Target(g.Target) + word[1] + from.Expr(g.Iter, pOr)
 		for _, c := range g.Ifs {
-			s += word[2] + in.expr(c, pOr)
+			s += word[2] + in.Expr(c, pOr)
 		}
 	}
 	return s
 }
 
-// itemOf returns the variable whose fields need no prefix.
-func itemOf(x *syntax.Comp) string {
+// ItemOf returns the variable whose fields need no prefix.
+func ItemOf(x *syntax.Comp) string {
 	if len(x.Gens) == 1 {
-		return nameOf(x.Gens[0].Target)
+		return NameOf(x.Gens[0].Target)
 	}
 	return ""
 }
 
-func nameOf(x syntax.Expr) string {
+func NameOf(x syntax.Expr) string {
 	if n, ok := x.(*syntax.Name); ok {
 		return n.ID
 	}
@@ -456,19 +457,19 @@ func nameOf(x syntax.Expr) string {
 }
 
 // target writes what is assigned to; a tuple needs no parentheses.
-func (p printer) target(x syntax.Expr) string {
+func (p Printer) Target(x syntax.Expr) string {
 	if t, ok := x.(*syntax.Tuple); ok && len(t.Elts) > 0 {
 		return p.elems(t.Elts)
 	}
-	return p.expr(x, pTest)
+	return p.Expr(x, pTest)
 }
 
-func (p printer) args(a *syntax.Args) string {
+func (p Printer) Args(a *syntax.Args) string {
 	var s []string
 	add := func(prefix string, x syntax.Arg) {
 		t := prefix + x.Name
 		if x.Default != nil {
-			t += "=" + p.expr(x.Default, pTest)
+			t += "=" + p.Expr(x.Default, pTest)
 		}
 		s = append(s, t)
 	}
@@ -492,17 +493,17 @@ func (p printer) args(a *syntax.Args) string {
 	return strings.Join(s, ", ")
 }
 
-func (p printer) pattern(x syntax.Pattern) string {
+func (p Printer) Pattern(x syntax.Pattern) string {
 	list := func(xs []syntax.Pattern) string {
 		s := make([]string, len(xs))
 		for i, x := range xs {
-			s[i] = p.pattern(x)
+			s[i] = p.Pattern(x)
 		}
 		return strings.Join(s, ", ")
 	}
 	switch x := x.(type) {
 	case *syntax.PatValue:
-		return p.expr(x.X, pBitOr)
+		return p.Expr(x.X, pBitOr)
 	case *syntax.PatCapture:
 		if x.Name == "" {
 			return p.word("_", p.wordsElse())
@@ -518,7 +519,7 @@ func (p printer) pattern(x syntax.Pattern) string {
 	case *syntax.PatMap:
 		var s []string
 		for i, k := range x.Keys {
-			s = append(s, p.expr(k, pTest)+": "+p.pattern(x.Vals[i]))
+			s = append(s, p.Expr(k, pTest)+": "+p.Pattern(x.Vals[i]))
 		}
 		if x.Rest != "" {
 			s = append(s, "**"+x.Rest)
@@ -530,31 +531,31 @@ func (p printer) pattern(x syntax.Pattern) string {
 			s = append(s, list(x.Args))
 		}
 		for i, n := range x.KwName {
-			s = append(s, n+"="+p.pattern(x.KwPat[i]))
+			s = append(s, n+"="+p.Pattern(x.KwPat[i]))
 		}
-		return p.expr(x.Cls, pAtom) + "(" + strings.Join(s, ", ") + ")"
+		return p.Expr(x.Cls, pAtom) + "(" + strings.Join(s, ", ") + ")"
 	case *syntax.PatOr:
 		s := make([]string, len(x.Alts))
 		for i, a := range x.Alts {
-			s[i] = p.pattern(a)
+			s[i] = p.Pattern(a)
 		}
 		return strings.Join(s, p.word(" | ", " "+p.wordsOr()+" "))
 	case *syntax.PatAs:
-		return "(" + p.pattern(x.P) + " as " + x.Name + ")"
+		return "(" + p.Pattern(x.P) + " as " + x.Name + ")"
 	}
 	return "..."
 }
 
-func (p printer) wordsElse() string {
-	if p.words == nil {
+func (p Printer) wordsElse() string {
+	if p.Words == nil {
 		return ""
 	}
-	return p.words.Else
+	return p.Words.Else
 }
 
-func (p printer) wordsOr() string {
-	if p.words == nil {
+func (p Printer) wordsOr() string {
+	if p.Words == nil {
 		return ""
 	}
-	return p.words.Or
+	return p.Words.Or
 }

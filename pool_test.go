@@ -933,3 +933,49 @@ func TestPoolRemembersSources(t *testing.T) {
 		}
 	})
 }
+
+// A host call says where it was made, through helpers and modules.
+func TestPoolCallSites(t *testing.T) {
+	both(t, func(t *testing.T, iso gpy.Isolation) {
+		p := newPool(t, gpy.PoolConfig{Isolation: iso, Modules: fstest.MapFS{"lib.py": {Data: []byte("import crm\ndef find(x):\n    return crm.get(x)")}}})
+		h := gpy.NewHost()
+		var seen [][]gpy.Site
+		for _, f := range []string{"get", "put"} {
+			if err := h.ModuleFunc("crm", "def "+f+"(x: object = None)", func(ctx context.Context, _ any) { seen = append(seen, gpy.CallSites(ctx)) }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		res, err := p.Run(bg, gpy.Job{Name: "a.py", RunOptions: gpy.RunOptions{Host: h}, Source: `import crm, lib
+s = "ä"; crm.get(crm.put(1))
+def f(n):
+    if n: return f(n - 1)
+    lib.find(
+        2)
+f(1)
+[crm.get(x) for x in [1]]
+(lambda: crm.put())()
+def deep(n): return deep(n - 1) if n else crm.get()
+deep(50)
+`})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for i, c := range res.HostCalls {
+			if !slices.Equal(c.Sites, seen[i]) {
+				t.Errorf("the function of call %d saw %v, not %v", i, seen[i], c.Sites)
+			}
+			s := ""
+			for _, x := range c.Sites {
+				s += fmt.Sprintf(" %s:%d:%d", x.File, x.Line, x.Col)
+			}
+			got = append(got, c.Name+s)
+		}
+		want := []string{"crm.put a.py:2:23", "crm.get a.py:2:15", "crm.get lib.py:3:16 a.py:5:9 a.py:4:18 a.py:7:1", "crm.get a.py:8:6", "crm.put a.py:9:14 a.py:9:2",
+			"crm.get" + strings.Repeat(" a.py:10:21", 16)}
+		want[5] = strings.Replace(want[5], ":21", ":47", 1)
+		if !slices.Equal(got, want) {
+			t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	})
+}

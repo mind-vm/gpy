@@ -18,7 +18,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/mind-vm/gpy/internal/syntax"
+	txt "github.com/mind-vm/gpy/internal/text"
 )
+
+// Words are the words of a diagram in one language.
+type Words = txt.Words
+
+// English and German are the words that come with the package.
+var English, German = txt.English, txt.German
 
 // Kind is the type of a node.
 type Kind string
@@ -197,22 +204,22 @@ func clip(s string) string {
 	return s
 }
 
-func (b *builder) printer(item string) printer {
-	return printer{words: b.words, item: item, names: b.names}
+func (b *builder) printer(item string) txt.Printer {
+	return txt.Printer{Words: b.words, Item: item, Names: b.names}
 }
 
-func (b *builder) plain(x syntax.Expr) string { return clip(b.printer(b.item).expr(x, pAny)) }
+func (b *builder) plain(x syntax.Expr) string { return clip(b.printer(b.item).Expr(x, txt.Any)) }
 
 // condition is plain for an expression of which only true or false matters.
 func (b *builder) condition(x syntax.Expr) string {
 	switch x.(type) {
 	case *syntax.Name, *syntax.Subscript, *syntax.Attribute:
-		return clip(b.printer(b.item).condition(x))
+		return clip(b.printer(b.item).Condition(x))
 	}
 	return b.plain(x)
 }
 
-func python(x syntax.Expr) string { return printer{}.expr(x, pAny) }
+func python(x syntax.Expr) string { return txt.Printer{}.Expr(x, txt.Any) }
 
 func (b *builder) place(s syntax.Stmt) int { return b.at[s] }
 
@@ -249,7 +256,7 @@ func callName(c *syntax.Call) string {
 	case *syntax.Name:
 		return f.ID
 	case *syntax.Attribute:
-		if m := nameOf(f.X); m != "" {
+		if m := txt.NameOf(f.X); m != "" {
 			return m + "." + f.Name
 		}
 	}
@@ -266,12 +273,12 @@ func (b *builder) inspect(n *Node, x syntax.Expr) {
 				n.Calls = append(n.Calls, name)
 			}
 		case *syntax.Comp:
-			in := b.printer(itemOf(x))
+			in := b.printer(txt.ItemOf(x))
 			for i, g := range x.Gens {
 				if len(g.Ifs) == 0 {
 					continue
 				}
-				f := &Select{Item: printer{}.target(g.Target), From: b.plain(g.Iter), place: b.at[x] + 2*i}
+				f := &Select{Item: txt.Printer{}.Target(g.Target), From: b.plain(g.Iter), place: b.at[x] + 2*i}
 				var code []string
 				for _, c := range g.Ifs {
 					parts := []syntax.Expr{c}
@@ -279,9 +286,9 @@ func (b *builder) inspect(n *Node, x syntax.Expr) {
 						parts = and.Vals
 					}
 					for _, y := range parts {
-						f.Conditions = append(f.Conditions, clip(in.condition(y)))
+						f.Conditions = append(f.Conditions, clip(in.Condition(y)))
 					}
-					code = append(code, printer{}.expr(c, pNot))
+					code = append(code, txt.Printer{}.Expr(c, txt.Not))
 				}
 				f.Code = strings.Join(code, " and ")
 				n.Filters = append(n.Filters, f)
@@ -335,9 +342,9 @@ func (b *builder) stmt(s syntax.Stmt) {
 		b.open = append(out, b.inner(b.way(n, "no", w.No, n.place, yes), s.Else)...)
 		b.dead = len(b.open) == 0
 	case *syntax.For:
-		p := printer{}
-		n := b.add(s, Loop, w.Each+" "+p.target(s.Target)+" "+w.In+" "+b.plain(s.Iter), "for "+p.target(s.Target)+" in "+python(s.Iter)+":")
-		b.repeat(n, s.Body, s.Else, true, nameOf(s.Target))
+		p := txt.Printer{}
+		n := b.add(s, Loop, w.Each+" "+p.Target(s.Target)+" "+w.In+" "+b.plain(s.Iter), "for "+p.Target(s.Target)+" in "+python(s.Iter)+":")
+		b.repeat(n, s.Body, s.Else, true, txt.NameOf(s.Target))
 	case *syntax.While:
 		k, ok := s.Cond.(*syntax.Const)
 		title, ends := w.While+" "+b.condition(s.Cond), !ok || k.Val != true
@@ -367,9 +374,9 @@ func (b *builder) stmt(s syntax.Stmt) {
 		always := false
 		for i, c := range s.Cases {
 			p := b.printer(b.item)
-			label := p.pattern(c.Pat)
+			label := p.Pattern(c.Pat)
 			if c.Guard != nil {
-				label += " " + w.And + " " + p.expr(c.Guard, pNot)
+				label += " " + w.And + " " + p.Expr(c.Guard, txt.Not)
 			}
 			if k, ok := c.Pat.(*syntax.PatCapture); ok && c.Guard == nil {
 				always = true
@@ -466,7 +473,7 @@ func (b *builder) function(f function) {
 	b.open, b.loops, b.class, b.item = nil, nil, f.name+".", ""
 	start := b.g.Start
 	s := f.def
-	args := printer{}.args(s.Args)
+	args := txt.Printer{}.Args(s.Args)
 	n := b.add(s, Func, f.name+"("+args+")", "def "+s.Name+"("+args+"):")
 	b.g.Start = start
 	body := s.Body
@@ -499,7 +506,7 @@ func isText(s syntax.Stmt) bool {
 func (b *builder) simple(s syntax.Stmt) {
 	var value syntax.Expr
 	var target, code, text string
-	p := printer{}
+	p := txt.Printer{}
 	switch s := s.(type) {
 	case *syntax.ExprStmt:
 		value = s.X
@@ -508,8 +515,8 @@ func (b *builder) simple(s syntax.Stmt) {
 		value = s.Val
 		var t, u []string
 		for _, x := range s.Targets {
-			t = append(t, p.target(x))
-			u = append(u, b.printer(b.item).target(x))
+			t = append(t, p.Target(x))
+			u = append(u, b.printer(b.item).Target(x))
 		}
 		target = strings.Join(u, " = ")
 		code, text = strings.Join(t, " = ")+" = "+python(s.Val), target+" = "+b.plain(s.Val)
@@ -598,5 +605,5 @@ func (b *builder) detail(value syntax.Expr, text string) string {
 // isFilter tells whether a value is nothing but a filter: [x for x in xs if c].
 func (b *builder) isFilter(x syntax.Expr) bool {
 	c, ok := x.(*syntax.Comp)
-	return ok && c.Kind != syntax.CompDict && len(c.Gens) == 1 && nameOf(c.Elt) != "" && nameOf(c.Elt) == nameOf(c.Gens[0].Target)
+	return ok && c.Kind != syntax.CompDict && len(c.Gens) == 1 && txt.NameOf(c.Elt) != "" && txt.NameOf(c.Elt) == txt.NameOf(c.Gens[0].Target)
 }

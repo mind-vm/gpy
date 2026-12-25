@@ -389,9 +389,18 @@ func (w *proc) exitError(lim vm.Limits) error {
 
 func parseCall(body []byte) (c *vm.HostCall, id int64, err error) {
 	c = &vm.HostCall{}
-	f, err := wire.Fields(body, 4, false)
+	defer func() {
+		if recover() != nil { // a site has the wrong type
+			err = wire.ErrData
+		}
+	}()
+	f, err := wire.Fields(body, 5, false)
 	if err != nil {
 		return c, 0, err
+	}
+	sites := f[4].([]any)
+	for i := 0; i+2 < len(sites) && i < 48; i += 3 {
+		c.Sites = append(c.Sites, vm.Site{File: sites[i].(string), Line: int(sites[i+1].(int64)), Col: int(sites[i+2].(int64))})
 	}
 	id, ok1 := f[0].(int64)
 	name, ok2 := f[1].(string)

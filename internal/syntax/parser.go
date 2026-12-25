@@ -24,10 +24,48 @@ type parser struct {
 	tall  int // levels by chains in the expressions since it was last reset
 	inFn  int
 	loop  int
+	ends  *Ends // nil: not wanted
+}
+
+// Ends tells where parts of a script end. The tree has only the starts, as
+// running a script needs no more.
+type Ends struct {
+	Stmt map[Stmt]Pos // after the last character of a statement
+	Head map[Stmt]Pos // by the first statement of a block: after the colon before it
+	Expr map[Expr]Pos // of calls and lambdas
+}
+
+// end is the position after the last token that is part of the code.
+func (p *parser) end() Pos {
+	i := p.i - 1
+	for i > 0 && (p.toks[i].kind == tNewline || p.toks[i].kind == tIndent || p.toks[i].kind == tDedent) {
+		i--
+	}
+	t := &p.toks[i]
+	s := p.src[t.start:t.end]
+	if n := strings.Count(s, "\n"); n > 0 {
+		return Pos{t.pos.Line + int32(n), int32(len(s) - strings.LastIndexByte(s, '\n'))}
+	}
+	return Pos{t.pos.Line, t.pos.Col + int32(len(s))}
+}
+
+func (p *parser) ended(x Expr) {
+	if p.ends != nil {
+		p.ends.Expr[x] = p.end()
+	}
 }
 
 // Parse parses a source file.
-func Parse(file, src string) (m *Module, err error) {
+func Parse(file, src string) (m *Module, err error) { return parse(file, src, nil) }
+
+// ParseEnds is Parse with the ends of statements, calls and lambdas.
+func ParseEnds(file, src string) (*Module, *Ends, error) {
+	e := &Ends{Stmt: map[Stmt]Pos{}, Head: map[Stmt]Pos{}, Expr: map[Expr]Pos{}}
+	m, err := parse(file, src, e)
+	return m, e, err
+}
+
+func parse(file, src string, ends *Ends) (m *Module, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			if e, ok := r.(*Error); ok {
@@ -45,7 +83,7 @@ func Parse(file, src string) (m *Module, err error) {
 		return nil, &Error{File: file, Pos: Pos{1, 1}, Msg: "source code cannot contain null bytes"}
 	}
 	lx := &lexer{file: file, src: src, line: 1, ignore: map[int32]bool{}}
-	p := &parser{file: file, src: src}
+	p := &parser{file: file, src: src, ends: ends}
 	p.toks = lx.run(false)
 	var body []Stmt
 	for p.cur().kind != tEOF {
@@ -147,6 +185,18 @@ func (p *parser) grow(tall int, at Pos) int {
 
 func (p *parser) block() []Stmt {
 	p.needOp(":")
+	if p.ends == nil {
+		return p.suite()
+	}
+	head := p.end()
+	b := p.suite()
+	if len(b) > 0 {
+		p.ends.Head[b[0]] = head
+	}
+	return b
+}
+
+func (p *parser) suite() []Stmt {
 	if p.cur().kind != tNewline {
 		return p.simpleLine()
 	}
@@ -180,6 +230,9 @@ func (p *parser) simpleLine() []Stmt {
 	var out []Stmt
 	for {
 		out = append(out, p.simple())
+		if p.ends != nil {
+			p.ends.Stmt[out[len(out)-1]] = p.end()
+		}
 		if p.op(";") {
 			if p.cur().kind == tNewline {
 				break
@@ -198,6 +251,16 @@ func (p *parser) simpleLine() []Stmt {
 }
 
 func (p *parser) stmt() []Stmt {
+	out := p.stmt1()
+	if p.ends != nil && len(out) > 0 {
+		if last := out[len(out)-1]; p.ends.Stmt[last] == (Pos{}) {
+			p.ends.Stmt[last] = p.end()
+		}
+	}
+	return out
+}
+
+func (p *parser) stmt1() []Stmt {
 	p.enter()
 	defer p.leave()
 	t := p.cur()
@@ -1096,7 +1159,9 @@ func (p *parser) expr() Expr {
 		p.inFn++
 		b := p.expr()
 		p.inFn--
-		return &Lambda{t.pos, a, b}
+		l := &Lambda{t.pos, a, b}
+		p.ended(l)
+		return l
 	}
 	x := p.or()
 	if p.isKw("if") {
@@ -1326,6 +1391,7 @@ func (p *parser) postfix() Expr {
 			c := &Call{Pos: t.pos, Fn: x}
 			c.Pos = x.Position()
 			c.Args, c.Kw = p.callArgs()
+			p.ended(c)
 			x = c
 		case ".":
 			p.i++
@@ -1849,7 +1915,7 @@ func (p *parser) sub(src string, off int, at Pos) Expr {
 	p.enter()
 	defer p.leave()
 	lx := &lexer{file: p.file, src: src, line: at.Line, colOff: at.Col - 1}
-	q := &parser{file: p.file, src: src, toks: lx.run(true), depth: p.depth, inFn: p.inFn}
+	q := &parser{file: p.file, src: src, toks: lx.run(true), depth: p.depth, inFn: p.inFn, ends: p.ends}
 	x := q.exprList()
 	if q.cur().kind != tEOF {
 		q.unexpected()

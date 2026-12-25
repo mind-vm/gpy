@@ -30,7 +30,8 @@ type Code struct {
 	Line             int32
 	Ins              []uint32 // opcode in the low 8 bits, argument above
 	Lines            []int32
-	Consts           []any // nil, bool, int64, *big.Int, float64, string, []byte, syntax.Ellipsis, Tuple, *Code
+	Cols             []int32 // in bytes, from 1
+	Consts           []any   // nil, bool, int64, *big.Int, float64, string, []byte, syntax.Ellipsis, Tuple, *Code
 	Names            []string
 	LocalNames       []string // "" for temporaries
 	// Parameters occupy the first local slots in this order:

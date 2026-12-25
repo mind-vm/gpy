@@ -1,4 +1,4 @@
-package flow
+package text
 
 import (
 	"fmt"
@@ -54,8 +54,8 @@ func tree(x syntax.Expr) string {
 // The text of an expression has to mean the same: parsed again it gives the
 // same tree. The test data of the interpreter has every kind of expression.
 func TestTextIsSource(t *testing.T) {
-	files, _ := filepath.Glob("../testdata/*/*.py")
-	more, _ := filepath.Glob("../testdata/*/*/*.py")
+	files, _ := filepath.Glob("../../testdata/*/*.py")
+	more, _ := filepath.Glob("../../testdata/*/*/*.py")
 	files = append(files, more...)
 	n := 0
 	for _, f := range files {
@@ -84,7 +84,7 @@ func TestTextIsSource(t *testing.T) {
 			if strings.Contains(tree(e), "Yield") {
 				return // only in functions
 			}
-			text := printer{}.expr(e, pAny)
+			text := Printer{}.Expr(e, Any)
 			m, err := syntax.Parse("text", text)
 			if err != nil {
 				t.Errorf("%s:%d: %s\n%v", f, s.Position().Line, text, err)
@@ -94,7 +94,7 @@ func TestTextIsSource(t *testing.T) {
 			if got := tree(m.Body[0].(*syntax.ExprStmt).X); got != tree(e) {
 				t.Errorf("%s:%d: %s\n got %s\nwant %s", f, s.Position().Line, text, got, tree(e))
 			}
-			printer{words: &German}.expr(e, pAny)
+			Printer{Words: &German}.Expr(e, Any)
 		})
 	}
 	if n < 400 {
@@ -115,7 +115,7 @@ func TestTextOfExpressions(t *testing.T) {
 			t.Fatalf("%s: %v", src, err)
 		}
 		want := m.Body[0].(*syntax.ExprStmt).X
-		text := printer{}.expr(want, pAny)
+		text := Printer{}.Expr(want, Any)
 		if m, err = syntax.Parse("t", text); err != nil {
 			t.Errorf("%s: %s: %v", src, text, err)
 		} else if got := m.Body[0].(*syntax.ExprStmt).X; tree(got) != tree(want) {
