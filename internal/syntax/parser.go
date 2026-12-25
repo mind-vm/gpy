@@ -12,6 +12,7 @@ const MaxSource = 2 << 20
 const (
 	maxDepth = 90   // nesting of expressions and statements
 	maxChain = 1000 // length of operator, call and elif chains
+	maxTall  = 1500 // chains within chains: a + a + ... is as deep as it is long
 )
 
 type parser struct {
@@ -20,6 +21,7 @@ type parser struct {
 	toks  []token
 	i     int
 	depth int
+	tall  int // levels by chains in the expressions since it was last reset
 	inFn  int
 	loop  int
 }
@@ -129,6 +131,17 @@ func (p *parser) enter() {
 	}
 }
 func (p *parser) leave() { p.depth-- }
+
+// grow adds the levels of a chain that got another link. The tree is walked by
+// recursion in many places, some in the process of the application, so its
+// depth must be limited and not only the length of each chain.
+func (p *parser) grow(tall int, at Pos) int {
+	if tall = max(tall, p.tall) + 1; tall > maxTall {
+		p.fail(at, "expression too long")
+	}
+	p.tall = 0
+	return tall
+}
 
 // ---- statements ----
 
@@ -1222,7 +1235,12 @@ func (p *parser) arith() Expr { return p.binary(7) }
 
 func (p *parser) binary(min int) Expr {
 	pos := p.cur().pos
+	outer := p.tall
+	p.tall = 0
 	x := p.unary()
+	tall := p.tall
+	p.tall = 0
+	defer func() { p.tall = max(outer, tall) }()
 	for n := 0; ; n++ {
 		t := p.cur()
 		if t.kind != tOp {
@@ -1237,6 +1255,7 @@ func (p *parser) binary(min int) Expr {
 		}
 		p.i++
 		x = &BinOp{pos, op, x, p.binary(pr + 1)}
+		tall = p.grow(tall, t.pos)
 	}
 }
 
@@ -1287,7 +1306,12 @@ func (p *parser) power() Expr {
 }
 
 func (p *parser) postfix() Expr {
+	outer := p.tall
+	p.tall = 0
 	x := p.atom()
+	tall := p.tall
+	p.tall = 0
+	defer func() { p.tall = max(outer, tall) }()
 	for n := 0; ; n++ {
 		t := p.cur()
 		if t.kind != tOp {
@@ -1314,6 +1338,7 @@ func (p *parser) postfix() Expr {
 		default:
 			return x
 		}
+		tall = p.grow(tall, t.pos)
 	}
 }
 
@@ -1829,5 +1854,6 @@ func (p *parser) sub(src string, off int, at Pos) Expr {
 	if q.cur().kind != tEOF {
 		q.unexpected()
 	}
+	p.tall = max(p.tall, q.tall)
 	return x
 }

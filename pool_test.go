@@ -801,3 +801,44 @@ days
 		}
 	})
 }
+
+// What a script passes to host functions or returns must not fill the memory of
+// the application, nor keep it busy.
+func TestPoolApplicationMemory(t *testing.T) {
+	both(t, func(t *testing.T, iso gpy.Isolation) {
+		p := newPool(t, gpy.PoolConfig{Isolation: iso})
+		h := gpy.NewHost()
+		got := 0
+		if err := h.Func("def tool(x: object, y: object = None)", func(x, y any) { got++ }); err != nil {
+			t.Fatal(err)
+		}
+		opt := gpy.RunOptions{Host: h, Limits: gpy.Limits{Exchange: 1 << 20}}
+		res, err := p.Run(bg, gpy.Job{Name: "a.py", RunOptions: opt, Source: "tool(1, y=[2, {'a': b'b'}])\nx = 'a' * 400_000\nfor i in range(20): tool([x], y=x[:i])\ntool(1)"})
+		if err != nil || got != 22 || len(res.HostCalls) != 22 {
+			t.Fatal(err, got, len(res.HostCalls))
+		}
+		size, left := 0, 0
+		for _, c := range res.HostCalls {
+			if c.Name != "tool" || c.ArgsLeft != (c.Args == nil) {
+				t.Errorf("%+v", c)
+			}
+			if c.ArgsLeft {
+				left++
+			} else if l, ok := c.Args[0].([]any); ok {
+				size += len(l[0].(string))
+			}
+		}
+		if size != 800_000 || left != 19 || res.HostCalls[0].ArgsLeft {
+			t.Errorf("kept %d bytes, left out %d", size, left)
+		}
+
+		start := time.Now()
+		res, err = p.Run(bg, gpy.Job{Name: "a.py", Source: "from datetime import datetime\nfrom zoneinfo import ZoneInfo\n[datetime(2025, 7, 1, tzinfo=ZoneInfo('Europe/Berlin'))] * 100_000"})
+		if err != nil || len(res.Value.([]any)) != 100_000 || fmt.Sprint(res.Value.([]any)[99_999]) != "2025-07-01 00:00:00 +0200 CEST" {
+			t.Fatal(err)
+		}
+		if d := time.Since(start); d > 2*time.Second { // it took 2 s and more to load as many zones
+			t.Errorf("%v for time values", d)
+		}
+	})
+}

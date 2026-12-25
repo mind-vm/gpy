@@ -51,6 +51,32 @@ type checker struct {
 	guarded int // try blocks with handlers around the current code
 	globals *scope
 	star    bool
+	loops   int // passes of loops whose findings are not reported
+	hints   int // searches for a similar name
+	work    int // steps so far, see spend
+}
+
+// maxWork ends a check that takes too long, within about two seconds. A script
+// of normal size needs a small part of it.
+const maxWork = 20_000_000
+
+// tooMuch is the panic that ends a check.
+type tooMuch struct{}
+
+func (c *checker) spend(n int) {
+	if c.work += n; c.work > maxWork {
+		panic(tooMuch{})
+	}
+}
+
+// mayHint tells whether to look for a similar name. That compares all names,
+// so it is done only for the first findings.
+func (c *checker) mayHint() bool {
+	if c.quiet > 0 || c.hints >= 20 {
+		return false
+	}
+	c.hints++
+	return true
 }
 
 type binding struct {
@@ -75,8 +101,29 @@ type scope struct {
 }
 
 // Check analyzes a parsed module.
+//
+// It ends early if the script is made so that a check would take too long, and
+// says so in a warning.
 func Check(m *syntax.Module, env Env) []Diagnostic {
 	c := &checker{file: m.File, env: env, seen: map[string]bool{}, ignore: m.Ignore}
+	c.run(m)
+	sort.SliceStable(c.out, func(i, j int) bool {
+		a, b := c.out[i], c.out[j]
+		return a.Line < b.Line || a.Line == b.Line && a.Col < b.Col
+	})
+	return c.out
+}
+
+func (c *checker) run(m *syntax.Module) {
+	defer func() {
+		if r := recover(); r != nil {
+			if _, ok := r.(tooMuch); !ok {
+				panic(r)
+			}
+			c.quiet = 0
+			c.warn(syntax.Pos{Line: 1, Col: 1}, "too-complex", "the script is too complex to be checked completely")
+		}
+	}()
 	c.globals = c.newScope("module", nil)
 	syntax.Walk(m.Body, func(s syntax.Stmt) { // functions may create globals
 		if g, ok := s.(*syntax.Global); ok {
@@ -91,11 +138,6 @@ func Check(m *syntax.Module, env Env) []Diagnostic {
 	for _, p := range m.Escapes {
 		c.warn(p, "newline-escape", `\n in this multi-line text becomes a line break; write r"""...""" if the text shall contain the two characters, for example in source code`)
 	}
-	sort.SliceStable(c.out, func(i, j int) bool {
-		a, b := c.out[i], c.out[j]
-		return a.Line < b.Line || a.Line == b.Line && a.Col < b.Col
-	})
-	return c.out
 }
 
 func (c *checker) report(p syntax.Pos, err bool, code, f string, a ...any) {
@@ -435,11 +477,15 @@ var builtinNames = func() map[string]bool {
 }()
 
 func (c *checker) closest(s *scope, n string) string {
+	if !c.mayHint() {
+		return ""
+	}
 	best, bd := "", 3
 	if len(n) < 4 {
 		bd = 2
 	}
 	try := func(x string) {
+		c.spend(1)
 		if d := distance(n, x, 3); x != n && (d < bd || d == bd && best != "" && x < best) {
 			best, bd = x, d
 		}
@@ -461,7 +507,7 @@ func (c *checker) closest(s *scope, n string) string {
 }
 
 func distance(a, b string, limit int) int {
-	if len(a)-len(b) >= limit || len(b)-len(a) >= limit {
+	if len(a)-len(b) >= limit || len(b)-len(a) >= limit || len(a) > 100 {
 		return limit
 	}
 	prev := make([]int, len(b)+1)

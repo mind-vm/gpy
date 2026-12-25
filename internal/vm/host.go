@@ -20,6 +20,9 @@ type HostCall struct {
 	Kwargs   map[string]any
 	Err      error
 	Duration time.Duration
+	// ArgsLeft is set in Result.HostCalls if the arguments were left out,
+	// because those of the calls before already used up Limits.Exchange.
+	ArgsLeft bool
 }
 
 // HostFunc is implemented by the embedding application.

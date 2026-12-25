@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/mind-vm/gpy"
 )
@@ -378,6 +379,53 @@ func TestCheckErrors(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("%q: want error %s, got %v", src, code, d)
+		}
+	}
+}
+
+// Reading a script happens in the application if it calls Check, Compile or
+// flow.Of itself, so no script may make that take long or go deep.
+func TestCheckEffort(t *testing.T) {
+	r := strings.Repeat
+	nested := func(head, body string) string {
+		b := "a = [1]\nx = 1\n"
+		for i := range 80 {
+			b += r(" ", i) + head + "\n"
+		}
+		return b + r(r(" ", 80)+body+"\n", 50)
+	}
+	many := func(f string, n int) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, f, i)
+		}
+		return b.String()
+	}
+	for name, c := range map[string]struct{ src, want string }{
+		"while":        {nested("while a:", "x = [x]"), ""},
+		"for":          {nested("for x in a:", "x = [x]"), ""},
+		"names":        {many("unknown%d\n", 30_000) + many("unknowm%d = 1\n", 30_000), "did you mean"},
+		"long names":   {r("a", 500_000) + "b\n" + r("a", 500_000) + "c = 1\n", "is not defined"},
+		"branches":     {"a = 1\n" + many("v%d = 1\n", 20_000) + r("if a: v1 = 2\nelse: v1 = 'x'\n", 20_000), "too-complex"},
+		"sum":          {"a = 1\na" + r(" + a", 1000) + "\n", ""},
+		"nested chain": {"a = 1\n(a" + r(" + a", 900) + ")" + r(".real", 900) + "\n", "expression too long"},
+		"side by side": {"a = 1\n[(a" + r(" + a", 900) + "), (a" + r(" + a", 900) + ")]\n", ""},
+		"f-string":     {"a = 1\nf'{a" + r(" + a", 900) + "}{(a" + r(" + a", 900) + ")" + r(".real", 900) + "}'\n", "expression too long"},
+		"default":      {"a = 1\nlambda x=(a" + r(" + a", 900) + ")" + r(".real", 900) + ": x\n", "expression too long"},
+	} {
+		start := time.Now()
+		found := gpy.Check("a.py", c.src, gpy.CheckOptions{})
+		took := time.Since(start)
+		var b strings.Builder
+		for _, d := range found {
+			b.WriteString(d.Code + " " + d.Message + "\n")
+		}
+		all := b.String()
+		if !strings.Contains(all, c.want) || c.want == "" && (strings.Contains(all, "too long") || strings.Contains(all, "too-complex")) {
+			t.Errorf("%s: %.300s", name, all)
+		}
+		if took > 20*time.Second*time.Duration(slower) {
+			t.Errorf("%s took %v", name, took)
 		}
 	}
 }

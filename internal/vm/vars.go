@@ -440,11 +440,15 @@ func (w *varWriter) imported(v Value) error {
 	return errKeep(typeName(v))
 }
 
+// maxZones is more than the number of time zones there are.
+const maxZones = 1000
+
 type varReader struct {
 	vm    *VM
 	b     []byte
 	depth int
 	objs  []Value // unbound while a tuple is not complete
+	zones map[string]*Zone
 }
 
 func (r *varReader) byte() (byte, error) {
@@ -688,11 +692,19 @@ func (r *varReader) zone() (*Zone, error) {
 		if err != nil {
 			return nil, err
 		}
+		if z := r.zones[n]; z != nil {
+			return z, nil
+		}
 		loc, err := time.LoadLocation(n)
-		if err != nil || n == "Local" {
+		if err != nil || n == "Local" || len(r.zones) >= maxZones {
 			return nil, ErrVars
 		}
-		return &Zone{loc: loc, name: n}, nil
+		if r.zones == nil {
+			r.zones = map[string]*Zone{}
+		}
+		z := &Zone{loc: loc, name: n}
+		r.zones[n] = z
+		return z, nil
 	case 'O':
 		off, err := r.int()
 		if err != nil || off <= -86400 || off >= 86400 {

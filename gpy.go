@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/big"
 	"strings"
 	"sync"
 	"time"
@@ -306,6 +307,8 @@ type Result struct {
 	Output    string
 	Truncated bool // output exceeded Limits.Output
 	Usage     Usage
+	// HostCalls are the calls of host functions. Their arguments are kept up
+	// to a total of Limits.Exchange, see HostCall.ArgsLeft.
 	HostCalls []HostCall
 	// Vars holds the variables after the run if RunOptions.Keep is set, in a
 	// binary form to be passed to the next run. It can be stored and used by
@@ -325,6 +328,48 @@ type Result struct {
 	Warnings []Diagnostic
 }
 
+// recorder returns a function that notes host calls. A script may pass
+// Limits.Exchange with every call, so not all arguments can be kept.
+func (r *Result) recorder(limit int64) func(*HostCall) {
+	left := limit
+	return func(c *HostCall) {
+		n := *c
+		if limit > 0 {
+			if left = roomFor(n.Kwargs, roomFor(n.Args, left)); left < 0 {
+				n.Args, n.Kwargs, n.ArgsLeft = nil, nil, true
+			}
+		}
+		r.HostCalls = append(r.HostCalls, n)
+	}
+}
+
+// roomFor subtracts the memory of a value from left and stops below zero.
+func roomFor(v any, left int64) int64 {
+	left -= 16
+	switch v := v.(type) {
+	case string:
+		left -= int64(len(v))
+	case []byte:
+		left -= int64(len(v))
+	case *big.Int:
+		left -= int64(v.BitLen() / 8)
+	case time.Time:
+		left -= 24
+	case []any:
+		for i := 0; i < len(v) && left >= 0; i++ {
+			left = roomFor(v[i], left)
+		}
+	case map[string]any:
+		for k, x := range v {
+			if left -= int64(len(k)) + 32; left < 0 {
+				break
+			}
+			left = roomFor(x, left)
+		}
+	}
+	return left
+}
+
 // Run executes the program in a new sandbox. The error is a *ScriptError,
 // *LimitError or *InternalError.
 func (p *Program) Run(ctx context.Context, opt RunOptions) (*Result, error) {
@@ -336,7 +381,7 @@ func (p *Program) Run(ctx context.Context, opt RunOptions) (*Result, error) {
 	if o.Stdout == nil {
 		o.Stdout = func(s string) { out.WriteString(s) }
 	}
-	record := func(c *vm.HostCall) { res.HostCalls = append(res.HostCalls, *c) }
+	record := res.recorder(opt.Limits.internal().Exchange)
 	o.Globals = map[string]vm.Value{}
 	if opt.Host != nil {
 		opt.Host.bind(&o, record)
