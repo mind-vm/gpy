@@ -168,31 +168,39 @@ func (c *checker) stmt(s syntax.Stmt) {
 }
 
 func (c *checker) pattern(p syntax.Pattern) {
+	bound(p, func(name string) { c.bind(name, p.Position()) })
+}
+
+// bound calls f for every name a pattern gives a value.
+func bound(p syntax.Pattern, f func(name string)) {
+	one := func(name string) {
+		if name != "" {
+			f(name)
+		}
+	}
+	all := func(ps []syntax.Pattern) {
+		for _, x := range ps {
+			bound(x, f)
+		}
+	}
 	switch p := p.(type) {
 	case *syntax.PatCapture:
-		c.bind(p.Name, p.Pos)
+		one(p.Name)
 	case *syntax.PatStar:
-		c.bind(p.Name, p.Pos)
+		one(p.Name)
 	case *syntax.PatAs:
-		c.bind(p.Name, p.Pos)
-		c.pattern(p.P)
+		one(p.Name)
+		bound(p.P, f)
 	case *syntax.PatSeq:
-		for _, x := range p.Elts {
-			c.pattern(x)
-		}
+		all(p.Elts)
 	case *syntax.PatOr:
-		for _, x := range p.Alts {
-			c.pattern(x)
-		}
+		all(p.Alts)
 	case *syntax.PatMap:
-		c.bind(p.Rest, p.Pos)
-		for _, x := range p.Vals {
-			c.pattern(x)
-		}
+		one(p.Rest)
+		all(p.Vals)
 	case *syntax.PatClass:
-		for _, x := range append(slices.Clone(p.Args), p.KwPat...) {
-			c.pattern(x)
-		}
+		all(p.Args)
+		all(p.KwPat)
 	}
 }
 

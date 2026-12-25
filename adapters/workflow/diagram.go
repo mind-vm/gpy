@@ -30,7 +30,7 @@ func (p *Python) Diagram(code string, o diagram.Options) (g *diagram.Graph, err 
 		return nil, err
 	}
 	own := assigned(m)
-	r := &reader{ends: ends, effects: o.Effects, own: own, funcs: p.functions(m, own), thunks: map[*syntax.Lambda]bool{}}
+	r := &reader{ends: ends, effects: o.Effects, own: own, funcs: p.functions(m, own), params: p.params(), say: text.Printer{Words: &text.German, Values: constants(m)}, thunks: map[*syntax.Lambda]bool{}}
 	main := mainOf(m)
 	s := diagram.Script{Body: r.stmts(main.Body), End: r.end(main)}
 	syntax.Walk(m.Body, func(x syntax.Stmt) {
@@ -181,7 +181,159 @@ type reader struct {
 	effects map[string]bool
 	own     map[string]bool
 	funcs   map[string]string
+	params  map[string][]string // by the name the engine knows
+	say     text.Printer        // for people
 	thunks  map[*syntax.Lambda]bool
+}
+
+// constants are the names at the top of a script that never change, with their
+// value as written: LIMIT = 10_000.
+func constants(m *syntax.Module) map[string]string {
+	times := map[string]int{}
+	count := func(x syntax.Expr) {
+		if x != nil {
+			syntax.WalkExpr(x, func(x syntax.Expr) bool {
+				if n, ok := x.(*syntax.Name); ok {
+					times[n.ID]++
+				}
+				return true
+			})
+		}
+	}
+	args := func(a *syntax.Args) {
+		for _, p := range slices.Concat(a.Params, a.KwOnly) {
+			times[p.Name]++
+		}
+	}
+	syntax.Walk(m.Body, func(s syntax.Stmt) {
+		switch s := s.(type) {
+		case *syntax.Assign:
+			for _, t := range s.Targets {
+				count(t)
+			}
+		case *syntax.AnnAssign:
+			count(s.Target)
+		case *syntax.AugAssign:
+			count(s.Target)
+		case *syntax.For:
+			count(s.Target)
+		case *syntax.With:
+			for _, i := range s.Items {
+				count(i.Target)
+			}
+		case *syntax.FunctionDef:
+			times[s.Name]++
+			args(s.Args)
+		case *syntax.ClassDef:
+			times[s.Name]++
+		case *syntax.Try:
+			for _, h := range s.Handlers {
+				times[h.Name]++
+			}
+		case *syntax.Match: // its patterns bind names
+			for _, k := range s.Cases {
+				bound(k.Pat, func(n string) { times[n]++ })
+			}
+		}
+		for _, x := range syntax.StmtExprs(s) {
+			syntax.WalkExpr(x, func(x syntax.Expr) bool {
+				switch x := x.(type) {
+				case *syntax.NamedExpr:
+					times[x.Target.ID]++
+				case *syntax.Lambda:
+					args(x.Args)
+				case *syntax.Comp:
+					for _, g := range x.Gens {
+						count(g.Target)
+					}
+				}
+				return true
+			})
+		}
+	})
+	out := map[string]string{}
+	for _, s := range m.Body {
+		var name, val syntax.Expr
+		switch s := s.(type) {
+		case *syntax.Assign:
+			if len(s.Targets) == 1 {
+				name, val = s.Targets[0], s.Val
+			}
+		case *syntax.AnnAssign:
+			name, val = s.Target, s.Val
+		}
+		if n := text.NameOf(name); n != "" && times[n] == 1 && plainValue(val) {
+			out[n] = text.Printer{Words: &text.German}.Expr(val, text.Any)
+		}
+	}
+	return out
+}
+
+// plainValue tells whether a reader can take x for a value: a number, a text,
+// arithmetic with them, or Decimal("1.5").
+func plainValue(x syntax.Expr) bool {
+	switch x := x.(type) {
+	case *syntax.Const:
+		return true
+	case *syntax.UnaryOp:
+		return plainValue(x.X)
+	case *syntax.BinOp:
+		return plainValue(x.L) && plainValue(x.R)
+	case *syntax.Call:
+		f := source(x.Fn)
+		if f != "Decimal" && f != "decimal.Decimal" && f != "timedelta" && f != "datetime.timedelta" {
+			return false
+		}
+		for _, a := range x.Args {
+			if !plainValue(a) {
+				return false
+			}
+		}
+		for _, k := range x.Kw {
+			if !plainValue(k.Val) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// params are the names of the parameters of the functions of the host.
+func (p *Python) params() map[string][]string {
+	out := map[string][]string{}
+	for _, f := range p.cfg.Funcs {
+		m, err := syntax.Parse("signature", strings.TrimSuffix(strings.TrimSpace(f.Signature), ":")+": pass\n")
+		if err != nil || len(m.Body) != 1 {
+			continue // New has refused it
+		}
+		if d, ok := m.Body[0].(*syntax.FunctionDef); ok {
+			for _, a := range slices.Concat(d.Args.Params, d.Args.KwOnly) {
+				out[f.Name] = append(out[f.Name], a.Name)
+			}
+		}
+	}
+	return out
+}
+
+// args are the arguments of a call in words: "an: input.von".
+func (r *reader) args(x *syntax.Call, params []string) []string {
+	var out []string
+	for i, a := range x.Args {
+		s := r.say.Expr(a, text.Any)
+		if _, star := a.(*syntax.Starred); !star && i < len(params) {
+			s = params[i] + ": " + s
+		}
+		out = append(out, s)
+	}
+	for _, k := range x.Kw {
+		if k.Name == "" {
+			out = append(out, "**"+r.say.Expr(k.Val, text.Any))
+		} else {
+			out = append(out, k.Name+": "+r.say.Expr(k.Val, text.Any))
+		}
+	}
+	return out
 }
 
 func pos(p syntax.Pos) diagram.Pos { return diagram.Pos{Line: int(p.Line), Col: int(p.Col)} }
@@ -332,6 +484,11 @@ func (r *reader) test(x syntax.Expr) diagram.Test {
 	at := pos(w.Pos)
 	t.When = &at
 	cond := arg(w, 1, "condition")
+	if _, ok := cond.(*syntax.BoolOp); ok {
+		t.Condition = r.say.Expr(cond, text.Any) // Condition would put it in parentheses
+	} else {
+		t.Condition = r.say.Condition(cond)
+	}
 	if n, ok := cond.(*syntax.UnaryOp); ok && n.Op == syntax.Not {
 		cond, t.Not = n.X, true
 	}
@@ -339,6 +496,15 @@ func (r *reader) test(x syntax.Expr) diagram.Test {
 	// The answer of review() is a dict, and its yes the entry "approved".
 	if s, ok := cond.(*syntax.Subscript); ok && constText(s.Idx) == "approved" && text.NameOf(s.X) != "" {
 		t.Var = text.NameOf(s.X) + ".approved"
+	}
+	// The approval may be asked for in the condition itself.
+	ask := word(cond, "approve")
+	if s, ok := cond.(*syntax.Subscript); ok && constText(s.Idx) == "approved" {
+		ask = word(s.X, "review")
+	}
+	if ask != nil {
+		c := r.call(ask)
+		t.Asks = &c
 	}
 	return t
 }
@@ -377,6 +543,7 @@ func (r *reader) call(x *syntax.Call) diagram.Call {
 		if r.effects[name] {
 			c.Kind = diagram.CallEffect
 		}
+		c.Args = r.args(x, r.params[name])
 	} else {
 		c.Silent = quiet[c.Written] && !r.own[c.Written]
 	}

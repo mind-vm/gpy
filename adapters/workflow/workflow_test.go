@@ -222,7 +222,7 @@ func TestRechnungsfreigabe(t *testing.T) {
 func drawn(v any) any {
 	switch v := v.(type) {
 	case map[string]any:
-		for _, k := range []string{"src", "edits", "codeHash", "code_hash", "result", "ttl", "timeout"} {
+		for _, k := range []string{"src", "edits", "codeHash", "code_hash", "result", "ttl", "timeout", "condition", "args"} {
 			delete(v, k)
 		}
 		for k, x := range v {

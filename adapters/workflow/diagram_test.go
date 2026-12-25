@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -153,5 +154,61 @@ func TestDiagramRefuses(t *testing.T) {
 	g, err := p.Diagram("from crm import lookup\nlookup = str\ndef workflow(input):\n    return lookup(input)", diagram.Options{})
 	if err != nil || len(g.Nodes) != 1 {
 		t.Errorf("%v %v", g, err)
+	}
+}
+
+// The label of a branch is the author's. What is compared, and what a function
+// is called with, comes from the code.
+func TestDiagramSaysWhatTheCodeDoes(t *testing.T) {
+	_, _, funcs := mailHost(nil)
+	p := newPython(t, Config{Funcs: funcs})
+	g, err := p.Diagram(`from decimal import Decimal
+from workflow import approve, review, when
+GRENZE = 1000
+SATZ: Decimal = Decimal("0.19") * 2
+n = 1
+def netto(k, SATZ2=n):
+    return k
+def workflow(input):
+    n = 2
+    if when("über 100 Euro", input["betrag"] > GRENZE and n <= SATZ):
+        create_complaint(input["von"], beschreibung=f"Fall {n}")
+    elif when("leer", not input.get("text")):
+        send_mail(*input["mail"])
+    if when("abgelehnt", not approve("finance", input, ttl="2d")):
+        return "nein"
+    if when("frei", review("sales", {"a": 1})["approved"]):
+        return "ja"
+`, diagram.Options{Effects: map[string]bool{"sendMail": true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, n := range g.Nodes {
+		if c, ok := n.Data["condition"]; ok {
+			got[n.ID] = c.(string)
+		}
+		if a, ok := n.Data["args"]; ok {
+			got[n.ID] = strings.Join(a.([]string), "; ")
+		}
+	}
+	want := map[string]string{
+		"/branch:über 100 Euro": "input.betrag > GRENZE (1000) und n ≤ SATZ (Decimal(„0.19“) × 2)",
+		"/branch:leer":          "nicht input.text",
+		"/code:createComplaint": "kunde: input.von; beschreibung: „Fall {n}“",
+		"/effect:sendMail":      "*input.mail",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+	for id, arms := range map[string]string{"/approval:finance": "rejected", "/approval:sales": "approved"} {
+		if !slices.ContainsFunc(g.Edges, func(e *diagram.Edge) bool {
+			return e.Source == id && e.SourceHandle == arms && strings.HasPrefix(e.Target, "/end:")
+		}) {
+			t.Errorf("%s has no way %s to an end", id, arms)
+		}
+	}
+	if len(g.Warnings) > 0 {
+		t.Error(g.Warnings)
 	}
 }

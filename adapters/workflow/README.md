@@ -48,7 +48,7 @@ Fristen sind Text (`"30d"`, `"12h"`, `"15m"`, `"10s"`, `"500ms"`) oder Milliseku
 - **Dieselbe Engine:** Der Wortschatz ist eine kleine Bibliothek in Python (`workflow.py`) über den Funktionen `wf.*` der Engine. Regeln, Freigaben, Wiederholung und Szenarien sehen dieselben Aufrufe wie bei JavaScript.
 - **Warten:** Das Skript endet dort, wo es wartet, und läuft danach von vorn. Frühere Aufrufe werden aus dem Speicher beantwortet, Zufall und Uhr sind dieselben. `except` und `finally` bemerken davon nichts. Die Uhr geht nach dem Warten weiter.
 - **Prüfung vor dem Lauf:** Namen des Wortschatzes dürfen weder umbenannt noch überschrieben noch weitergegeben werden. Agenten, Signale, Abschnitte und Verzweigungen brauchen einen ausgeschriebenen Namen. Dazu kommt die Typprüfung von gpy.
-- **Ablaufbild:** Es entsteht aus dem Syntaxbaum (`diagram.go`), mit denselben Kästen, Kennungen und Ausgängen wie für JavaScript. gpy meldet bei jedem Aufruf Zeile und Spalte, daher weiß die Engine, an welchem Kasten ein Lauf steht.
+- **Ablaufbild:** Es entsteht aus dem Syntaxbaum (`diagram.go`), mit denselben Kästen, Kennungen und Ausgängen wie für JavaScript. gpy meldet bei jedem Aufruf Zeile und Spalte, daher weiß die Engine, an welchem Kasten ein Lauf steht. Neben der Beschriftung, die der Autor schreibt, steht in `data.condition`, was der Code wirklich vergleicht (`k.betrag > GRENZE (1000)`), und in `data.args`, womit er eine Funktion aufruft (`an: input.von`).
 
 ## Was das Ablaufbild verlangt
 
