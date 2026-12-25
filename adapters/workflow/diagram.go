@@ -548,12 +548,16 @@ func (r *reader) call(x *syntax.Call) diagram.Call {
 		c.Silent = quiet[c.Written] && !r.own[c.Written]
 	}
 	switch c.Kind {
-	case diagram.CallAgent, diagram.CallStage:
+	case diagram.CallAgent:
+		c.Name, c.Deadline = constText(arg(x, 0, "")), deadline(arg(x, 3, "timeout"))
+	case diagram.CallStage:
 		c.Name = constText(arg(x, 0, ""))
 	case diagram.CallApprove:
 		c.Name, c.Deadline = constText(arg(x, 0, "")), deadline(arg(x, 2, "ttl"))
+		c.Remind, c.Then, c.Postpone = deadline(arg(x, 3, "remind")), handOvers(arg(x, 4, "then")), deadline(arg(x, 5, "postpone"))
 	case diagram.CallReview:
 		c.Name, c.Deadline = constText(arg(x, 0, "")), deadline(arg(x, 4, "ttl"))
+		c.Remind, c.Then, c.Postpone = deadline(arg(x, 5, "remind")), handOvers(arg(x, 6, "then")), deadline(arg(x, 7, "postpone"))
 	case diagram.CallSignal:
 		c.Name, c.Deadline = constText(arg(x, 0, "")), deadline(arg(x, 1, "timeout"))
 	case diagram.CallContinue:
@@ -572,6 +576,31 @@ func (r *reader) call(x *syntax.Call) diagram.Call {
 		}
 	}
 	return c
+}
+
+// handOvers are the roles an unanswered question goes on to, in order. One that
+// is not written out is shown as its source.
+func handOvers(then syntax.Expr) []string {
+	if k, ok := then.(*syntax.Const); then == nil || ok && k.Val == nil {
+		return nil
+	}
+	list := []syntax.Expr{then}
+	if l, ok := then.(*syntax.List); ok {
+		list = l.Elts
+	}
+	var out []string
+	for _, x := range list {
+		name := source(x)
+		if d, ok := x.(*syntax.Dict); ok {
+			for i, k := range d.Keys {
+				if constText(k) == "role" {
+					name = deadline(d.Vals[i]) // a text without its quotes, or the source
+				}
+			}
+		}
+		out = append(out, name)
+	}
+	return out
 }
 
 // each writes what a comprehension goes through, without its value.

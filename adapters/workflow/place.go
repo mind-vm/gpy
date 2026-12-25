@@ -235,6 +235,10 @@ func (c *checker) branches(x *syntax.Call, name string, w where) {
 				return
 			}
 		}
+		if arg(call, 3, "timeout") != nil && word(call, "agent") != nil {
+			c.reject(call.Pos, "in %s() the timeout belongs to the group: %s([...], timeout=\"10m\")", name, name)
+			return
+		}
 		own := map[string]bool{}
 		for _, a := range slices.Concat(l.Args.Params, l.Args.KwOnly) {
 			own[a.Name] = true
