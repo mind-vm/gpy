@@ -67,11 +67,13 @@ func options(t testing.TB) cli.Options {
 
 // simulate runs scenarios as the command "workflow simulate" does and returns
 // its reports by scenario, without what must differ between languages: the
-// script itself and positions in it.
+// script itself and positions in it. Under "coverage" is what the runs went
+// through in the diagram, which compares the positions.
 func simulate(t *testing.T, o cli.Options, args ...string) map[string]any {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	if code := cli.Run(context.Background(), append([]string{"simulate"}, args...), &stdout, &stderr, o); code != 0 {
+	covered := filepath.Join(t.TempDir(), "coverage.json")
+	if code := cli.Run(context.Background(), append([]string{"simulate", "--coverage", covered}, args...), &stdout, &stderr, o); code != 0 {
 		t.Fatalf("exit code %d\n%s\n%s", code, stderr.String(), stdout.String())
 	}
 	var reports []map[string]any
@@ -82,7 +84,13 @@ func simulate(t *testing.T, o cli.Options, args ...string) map[string]any {
 	if err := json.Unmarshal(list, &reports); err != nil {
 		t.Fatal(err)
 	}
-	out := map[string]any{}
+	var coverage map[string]any
+	if err := json.Unmarshal([]byte(read(t, covered)), &coverage); err != nil {
+		t.Fatal(err)
+	}
+	delete(coverage, "code_hash")
+	delete(coverage, "codeHash")
+	out := map[string]any{"coverage": coverage}
 	for _, r := range reports {
 		for _, run := range r["runs"].([]any) {
 			if x, _ := run.(map[string]any)["expect"].(map[string]any); x == nil || x["passed"] != true {
@@ -192,12 +200,46 @@ func TestRechnungsfreigabe(t *testing.T) {
 	scenarios := filepath.Join(example, "scenarios")
 	js := simulate(t, o, "--definitions", example, "--scenario", scenarios)
 	py := simulate(t, o, "--definitions", dir, "--scenario", scenarios)
-	if len(py) != 8 {
+	if len(py) != 8+1 {
 		t.Errorf("%d scenarios", len(py))
 	}
 	for name := range js {
 		t.Run(name, func(t *testing.T) { same(t, js[name], py[name]) })
 	}
+
+	t.Run("diagram", func(t *testing.T) {
+		shape := func(dir string) any {
+			var stdout, stderr bytes.Buffer
+			if code := cli.Run(context.Background(), []string{"diagram", "--file", filepath.Join(dir, "rechnungsfreigabe.json"), "--definitions", dir}, &stdout, &stderr, o); code != 0 {
+				t.Fatal(stderr.String())
+			}
+			var g map[string]any
+			if err := json.Unmarshal(stdout.Bytes(), &g); err != nil {
+				t.Fatal(err)
+			}
+			return drawn(g)
+		}
+		same(t, shape(example), shape(dir))
+	})
+}
+
+// drawn leaves out of a diagram what is written differently in another
+// language, or is only there for JavaScript: positions, edits and expressions.
+func drawn(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		for _, k := range []string{"src", "edits", "codeHash", "code_hash", "result", "ttl", "timeout"} {
+			delete(v, k)
+		}
+		for k, x := range v {
+			v[k] = drawn(x)
+		}
+	case []any:
+		for i := range v {
+			v[i] = drawn(v[i])
+		}
+	}
+	return v
 }
 
 var codeBlock = regexp.MustCompile(`(?m)^  code: \|\n(?:(?:    .*)?\n)+`)

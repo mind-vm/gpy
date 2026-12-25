@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +19,7 @@ import (
 	"github.com/mind-vm/thinking-core/llm"
 	engine "github.com/mind-vm/thinking-core/workflow"
 	"github.com/mind-vm/thinking-core/workflow/examples/rechnungsfreigabe/host"
+	"github.com/mind-vm/thinking-core/workflow/flowstate"
 	"github.com/mind-vm/thinking-core/workflow/migrate"
 )
 
@@ -153,8 +153,62 @@ func until(t testing.TB, what string, f func() bool) {
 }
 
 // The example on the real engine: published, run over an approval and a
-// signal, with a new process after each. Nothing may happen twice.
+// signal, with a new process after each. Nothing may happen twice, and whoever
+// watches sees the same in the diagram as with JavaScript.
 func TestEngine(t *testing.T) {
+	if os.Getenv(envURL) == "" {
+		t.Skip(envURL + " is not set, see README.md")
+	}
+	states := map[string][]flowstate.State{}
+	t.Run("both", func(t *testing.T) {
+		var mu sync.Mutex
+		for lang, code := range map[string]string{
+			engine.LanguageJavaScript: read(t, engineDir, "examples", "rechnungsfreigabe", "workflow.js"),
+			"python":                  read(t, "testdata", "rechnungsfreigabe", "workflow.py"),
+		} {
+			t.Run(lang, func(t *testing.T) {
+				t.Parallel()
+				s := runEngine(t, lang, code)
+				mu.Lock()
+				defer mu.Unlock()
+				states[lang] = s
+			})
+		}
+	})
+	js, py := states[engine.LanguageJavaScript], states["python"]
+	if len(js) != 3 || len(py) != 3 {
+		t.Fatalf("%d and %d states", len(js), len(py))
+	}
+	for i, at := range []string{"/approval:finance", "/wait:signal zahlungseingang", ""} {
+		for id, n := range py[i].Nodes {
+			settled := n.Status == flowstate.StatusDone || n.Status == flowstate.StatusIdle || n.Status == flowstate.StatusSkipped
+			if waits := !settled; waits != (at != "" && strings.HasSuffix(id, at)) {
+				t.Errorf("state %d: %s is %s", i, id, n.Status)
+			}
+		}
+		same(t, plainState(t, js[i]), plainState(t, py[i]))
+	}
+}
+
+// plainState is a state without what differs from run to run.
+func plainState(t *testing.T, s flowstate.State) any {
+	t.Helper()
+	nodes := map[string]string{}
+	for id, n := range s.Nodes {
+		nodes[id] = n.Status
+	}
+	b, err := json.Marshal(map[string]any{"nodes": nodes, "edges": s.Edges})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v any
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func runEngine(t *testing.T, lang, code string) (states []flowstate.State) {
 	db := newDatabase(t)
 	ctx := context.Background()
 	b := &books{}
@@ -177,7 +231,7 @@ func TestEngine(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	def := engine.Definition{ID: "rechnungsfreigabe", Kind: engine.KindWorkflow, Language: "python", Code: read(t, filepath.Join("testdata", "rechnungsfreigabe", "workflow.py")),
+	def := engine.Definition{ID: "rechnungsfreigabe", Kind: engine.KindWorkflow, Language: lang, Code: code,
 		Agents: map[string]int{"klassifizieren": 1, "anschreiben": 1}, Packs: []string{"createInvoice", "notify"}, AllowIrreversible: []string{"notify"}}
 	bad := def
 	bad.Code = strings.Replace(bad.Code, `agent("klassifizieren"`, `agent("raten"`, 1)
@@ -205,6 +259,13 @@ func TestEngine(t *testing.T) {
 			return x.Status == want
 		}
 	}
+	watch := func() {
+		s, err := e.FlowState(ctx, tenant.ID, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		states = append(states, s)
+	}
 	var open []engine.Approval
 	until(t, "the approval", func() bool {
 		if open, err = e.Approvals(ctx, tenant.ID, "pending"); err != nil {
@@ -212,6 +273,8 @@ func TestEngine(t *testing.T) {
 		}
 		return len(open) == 1
 	})
+	until(t, "the wait for the approval", status(engine.StatusWaiting))
+	watch()
 	stop()
 	if len(b.invoices) != 0 {
 		t.Error("booked before the approval")
@@ -222,12 +285,14 @@ func TestEngine(t *testing.T) {
 	}
 	until(t, "the mail", func() bool { b.mu.Lock(); defer b.mu.Unlock(); return len(b.mails) == 1 })
 	until(t, "the wait for the payment", status(engine.StatusWaiting))
+	watch()
 	stop()
 	e, stop = worker(t, db, b, 4)
 	if _, err := e.Signal(ctx, tenant.ID, engine.SignalSpec{Definition: "rechnungsfreigabe", Key: "R-0001", Name: "zahlungseingang", Payload: json.RawMessage(`{"betrag": 12500}`)}); err != nil {
 		t.Fatal(err)
 	}
 	until(t, "the end", status(engine.StatusCompleted))
+	watch()
 	if a.Output == nil || *a.Output != `{"status":"bezahlt","rechnung":"R-0001"}` {
 		t.Errorf("output %v", a.Output)
 	}
@@ -235,6 +300,7 @@ func TestEngine(t *testing.T) {
 	if fmt.Sprint(b.invoices, b.mails) != "[Müller GmbH 12500.00] [buchhaltung@mueller.example: Rechnung R-0001]" {
 		t.Errorf("%q %q", b.invoices, b.mails)
 	}
+	return states
 }
 
 // Many workflows at the same time, each with one wait in the middle. The engine

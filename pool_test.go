@@ -939,8 +939,9 @@ func TestPoolCallSites(t *testing.T) {
 	both(t, func(t *testing.T, iso gpy.Isolation) {
 		p := newPool(t, gpy.PoolConfig{Isolation: iso, Modules: fstest.MapFS{"lib.py": {Data: []byte("import crm\ndef find(x):\n    return crm.get(x)")}}})
 		h := gpy.NewHost()
+		var seen [][]gpy.Site
 		for _, f := range []string{"get", "put"} {
-			if err := h.ModuleFunc("crm", "def "+f+"(x: object = None)", func(any) {}); err != nil {
+			if err := h.ModuleFunc("crm", "def "+f+"(x: object = None)", func(ctx context.Context, _ any) { seen = append(seen, gpy.CallSites(ctx)) }); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -960,7 +961,10 @@ deep(50)
 			t.Fatal(err)
 		}
 		var got []string
-		for _, c := range res.HostCalls {
+		for i, c := range res.HostCalls {
+			if !slices.Equal(c.Sites, seen[i]) {
+				t.Errorf("the function of call %d saw %v, not %v", i, seen[i], c.Sites)
+			}
 			s := ""
 			for _, x := range c.Sites {
 				s += fmt.Sprintf(" %s:%d:%d", x.File, x.Line, x.Col)

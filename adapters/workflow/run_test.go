@@ -74,7 +74,7 @@ def workflow(input):
 		"a wrong role is an error, not a no": {code: `
 from workflow import approve
 def workflow(input):
-    return approve("", {})
+    return approve("a b", {})
 `, rest: "input: null", status: "failed", failure: "approve: the role must be"},
 	} {
 		t.Run(name, func(t *testing.T) {

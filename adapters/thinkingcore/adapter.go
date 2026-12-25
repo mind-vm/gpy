@@ -72,6 +72,7 @@ type Runner struct {
 }
 
 type run struct {
+	name   string // of the script, in positions
 	exec   func()
 	cancel context.CancelFunc
 	halted error // what stopped the sandbox, see halts
@@ -187,7 +188,7 @@ func Declare(h *gpy.Host, f Func) error {
 	if err != nil {
 		return err
 	}
-	fn := variadic(n, func([]any) (any, error) { return nil, errors.New("thinkingcore: only declared") })
+	fn := variadic(n, func(context.Context, []any) (any, error) { return nil, errors.New("thinkingcore: only declared") })
 	module, _ := splitName(f.Name)
 	if module == "" {
 		return h.Func(f.Signature, fn)
@@ -196,7 +197,7 @@ func Declare(h *gpy.Host, f Func) error {
 }
 
 // variadic returns func(ctx, any, any, ...) (any, error) with n parameters.
-func variadic(n int, f func(args []any) (any, error)) any {
+func variadic(n int, f func(ctx context.Context, args []any) (any, error)) any {
 	in := []reflect.Type{ctxType}
 	for range n {
 		in = append(in, anyType)
@@ -207,7 +208,8 @@ func variadic(n int, f func(args []any) (any, error)) any {
 		for i := range args {
 			args[i] = v[i+1].Interface()
 		}
-		res, err := f(args)
+		ctx, _ := v[0].Interface().(context.Context)
+		res, err := f(ctx, args)
 		out := []reflect.Value{reflect.New(anyType).Elem(), reflect.New(errType).Elem()}
 		if res != nil {
 			out[0].Set(reflect.ValueOf(res))
@@ -223,7 +225,7 @@ func variadic(n int, f func(args []any) (any, error)) any {
 // that executes the sandbox, as goja requires: gpy calls host functions on
 // the goroutine that called Pool.Run.
 func (r *Runner) function(fn goja.Value, n int, options []string) any {
-	return variadic(n, func(args []any) (any, error) {
+	return variadic(n, func(ctx context.Context, args []any) (any, error) {
 		rt := r.sb.Runtime()
 		if len(options) > 0 {
 			opts := map[string]any{}
@@ -248,7 +250,17 @@ func (r *Runner) function(fn goja.Value, n int, options []string) any {
 			}
 			vals[i] = rt.ToValue(v)
 		}
+		// The runtime sees only this call, so it is told where the script made
+		// it: positions in modules, which are not the author's, are left out.
+		sites := []sandbox.Pos{}
+		for _, s := range gpy.CallSites(ctx) {
+			if s.File == r.run.name {
+				sites = append(sites, sandbox.Pos{Line: s.Line, Col: s.Col})
+			}
+		}
+		r.sb.SetCallSites(sites)
 		v, err := r.call(goja.Undefined(), fn, rt.NewArray(vals...))
+		r.sb.SetCallSites(nil)
 		if halts(err) {
 			// Suspended, timed out, canceled, or over a limit of the sandbox.
 			// JavaScript cannot catch that, so Python must not either:
@@ -405,7 +417,7 @@ func (r *Runner) execute(ctx context.Context, name, src string, opt Options, tur
 	res := &gpy.Result{Vars: opt.Vars}
 	var err error
 	ran := false
-	r.run = &run{cancel: cancel, turn: turn, now: opt.Now}
+	r.run = &run{name: name, cancel: cancel, turn: turn, now: opt.Now}
 	defer func() { r.run = nil }()
 	r.run.exec = func() {
 		ran = true
