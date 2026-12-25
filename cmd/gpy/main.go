@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -19,7 +20,13 @@ import (
 	"github.com/mind-vm/gpy"
 )
 
-const version = "0.1.0"
+// version is that of the module, or "(devel)" without a tag.
+var version = func() string {
+	if b, ok := debug.ReadBuildInfo(); ok && b.Main.Version != "" {
+		return strings.TrimPrefix(b.Main.Version, "v")
+	}
+	return "(devel)"
+}()
 
 // Exit codes let agents tell the kinds of failure apart.
 const (
