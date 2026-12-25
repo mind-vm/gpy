@@ -56,6 +56,7 @@ type Module struct {
 	Name, File string
 	Package    bool
 	Globals    []string // global slot names
+	Places     int      // number of counters, 0 if the module does not count
 	Code       *Code
 }
 
@@ -156,6 +157,7 @@ const (
 	OpMatchKey
 	OpMatchRest
 	OpMatchClass
+	OpCount // see syntax.Places
 	NumOps
 )
 

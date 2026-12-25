@@ -113,6 +113,7 @@ type VM struct {
 	maxDepth   int
 	deferred   error // raised by a comparison callback without error result
 	firstClock time.Time
+	counts     []int64 // of the main module, see compile.OpCount
 
 	decCtx      *decContext // current context of the decimal module
 	decLn10     *big.Int    // cached, scaled by 2**decLn10Bits
@@ -184,6 +185,10 @@ func (vm *VM) Usage() Usage {
 	}
 }
 
+// Counts tells how often each place of the main module was reached, see
+// syntax.Places.
+func (vm *VM) Counts() []int64 { return vm.counts }
+
 // Truncated reports whether output was dropped because of the output limit.
 func (vm *VM) Truncated() bool { return vm.truncated }
 
@@ -205,6 +210,7 @@ func (vm *VM) guard(err *error) {
 func (vm *VM) Run(ctx context.Context, p *Program) (v Value, err error) {
 	defer vm.guard(&err)
 	vm.prog = p
+	vm.counts = make([]int64, p.main.src.Places)
 	vm.begin(ctx)
 	defer vm.watch(ctx)()
 	if err := ctx.Err(); err != nil {
@@ -1593,6 +1599,8 @@ func (vm *VM) run(err error) (Value, error) {
 			}
 			st[base+a] = v
 			st[sp-1] = Bool(ok)
+		case compile.OpCount:
+			vm.counts[a]++
 		default:
 			panic(fmt.Sprintf("unknown opcode %d", in&255))
 		}

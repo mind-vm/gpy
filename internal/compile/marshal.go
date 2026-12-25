@@ -13,7 +13,7 @@ import (
 )
 
 // FormatVersion changes whenever the bytecode changes incompatibly.
-const FormatVersion = 1
+const FormatVersion = 2
 
 var magic = []byte("gpyc")
 
@@ -127,6 +127,7 @@ func (w *writer) module(m *Module) {
 	w.s(m.File)
 	w.flag(m.Package)
 	w.ss(m.Globals)
+	w.u(uint64(m.Places))
 	w.code(m.Code)
 }
 
@@ -300,7 +301,14 @@ func (r *reader) code() *Code {
 }
 
 func (r *reader) module() *Module {
-	return &Module{Name: r.s(), File: r.s(), Package: r.flag(), Globals: r.ss(), Code: r.code()}
+	m := &Module{Name: r.s(), File: r.s(), Package: r.flag(), Globals: r.ss()}
+	if n := r.u(); n <= maxTotal {
+		m.Places = int(n)
+	} else {
+		r.bad()
+	}
+	m.Code = r.code()
+	return m
 }
 
 // Unmarshal loads a program written by Marshal. Only load programs from

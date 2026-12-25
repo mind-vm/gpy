@@ -148,6 +148,21 @@ pool, err := gpy.NewPool(gpy.PoolConfig{
 - **Speichermangel:** Der Kernel beendet zuerst Worker, nicht die App.
 - **Monitoring:** Die Worker heißen in Prozesslisten `gpy-worker`. Werte pro Mandant liefern `OnRun` und `pool.Stats()`.
 
+### Ablauf als Diagramm
+
+Das Paket `flow` macht aus einem Skript ein Diagramm: Schritte, Filter, Verzweigungen, Schleifen und die Aufrufe der Anwendung. Es entsteht aus dem Syntaxbaum und zeigt deshalb genau das, was der Code tut. Bedingungen stehen in Worten da, auf Deutsch oder Englisch.
+
+```go
+g, err := flow.Of("skript.py", src, flow.Options{
+	Words: &flow.German,
+	Calls: map[string]flow.Call{"tasks.add": {Kind: flow.Act, Label: "Aufgabe anlegen"}},
+})
+```
+
+- Mit `Count: true` in `CompileOptions` oder `Job` zählt der Lauf, wie oft jede Stelle erreicht wurde. `g.SetCounts(res.Counts)` trägt das ein: „3 von 12 Zeilen“, „ja 2, nein 1“. So fällt ein falscher Filter auch jemandem auf, der kein Python liest. Ohne `Count` kostet das nichts.
+- Funktionen des Skripts stehen als eigene Abläufe daneben. Die Wege durch eine Verzweigung sind nur genau, wenn keine Bedingung mit einem Fehler abbrach.
+- Das Paket ordnet die Knoten nicht an. Das macht ein Editor für Graphen, zum Beispiel [Flowit](https://github.com/mind-vm/flowit).
+
 ## Sprachumfang
 
 Unterstützt werden Funktionen, Closures, Klassen mit Mehrfachvererbung, Generatoren, Comprehensions, `match`, `with`, Dekoratoren, f-Strings und lokale Module. Eigene Klassen können von `dict`, `list`, `str`, `int` und anderen eingebauten Typen erben. `typing.Protocol` und die Protokolle über Methoden wie `__iter__` oder `__len__` funktionieren wie in CPython.

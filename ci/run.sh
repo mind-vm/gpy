@@ -30,6 +30,7 @@ step_fuzz() {
 	for f in $(grep -ho '^func Fuzz[A-Za-z]*' ./*_test.go | cut -c6-); do
 		go test -run xxx -fuzz "^$f\$" -fuzztime 10s . || return 1
 	done
+	go test -run xxx -fuzz '^FuzzFlow$' -fuzztime 10s ./flow
 }
 # In a container, on the processor of this machine.
 step_linux() {

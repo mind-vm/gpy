@@ -135,6 +135,9 @@ type CompileOptions struct {
 	Modules fs.FS
 	// Host declares functions and modules provided by the application.
 	Host *Host
+	// Count makes runs count how often each place in the script is reached,
+	// see Result.Counts. Imported modules are not counted.
+	Count bool
 }
 
 // Program is a compiled script with its local modules.
@@ -168,7 +171,7 @@ func compileWith(name, src string, opt CompileOptions, globals []string) (*Progr
 		return nil, err
 	}
 	l := &loader{fsys: opt.Modules, host: opt.Host, seen: map[string]bool{}}
-	code, err := compile.CompileWith(m, "__main__", false, true, globals)
+	code, err := compile.CompileWith(m, "__main__", false, true, opt.Count, globals)
 	if err != nil {
 		return nil, err
 	}
@@ -315,6 +318,9 @@ type Result struct {
 	// the variables are kept as they were at that point. If the run ended in
 	// another way, or did not start, Vars is what was passed in.
 	Vars []byte
+	// Counts tells how often the script reached each of its places, if this
+	// was requested. Package flow shows them in a diagram.
+	Counts []int64
 	// Warnings of the check, if one was requested. The script ran anyway.
 	Warnings []Diagnostic
 }
@@ -364,6 +370,9 @@ func (p *Program) Run(ctx context.Context, opt RunOptions) (*Result, error) {
 		} else {
 			err = e
 		}
+	}
+	if n := m.Counts(); len(n) > 0 {
+		res.Counts = n
 	}
 	res.Usage = m.Usage()
 	return res, scriptError(m, err)

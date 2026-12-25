@@ -16,6 +16,7 @@ type unit struct {
 	globals  []string
 	globalIx map[string]int
 	total    int
+	places   map[any]int // numbers of the places to count, or nil
 }
 
 func (u *unit) global(name string) int {
@@ -75,11 +76,12 @@ type compiler struct {
 // Compile compiles a parsed module. If value is set, the value of a trailing
 // expression statement becomes the result of the module.
 func Compile(m *syntax.Module, name string, pkg, value bool) (mod *Module, err error) {
-	return CompileWith(m, name, pkg, value, nil)
+	return CompileWith(m, name, pkg, value, false, nil)
 }
 
-// CompileWith is Compile for a module whose first global slots are given.
-func CompileWith(m *syntax.Module, name string, pkg, value bool, globals []string) (mod *Module, err error) {
+// CompileWith is Compile for a module whose first global slots are given. If
+// count is set, the module counts how often it reaches each of its places.
+func CompileWith(m *syntax.Module, name string, pkg, value, count bool, globals []string) (mod *Module, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			if e, ok := r.(*syntax.Error); ok {
@@ -93,6 +95,10 @@ func CompileWith(m *syntax.Module, name string, pkg, value bool, globals []strin
 	u := &unit{file: m.File, name: name, pkg: pkg, an: an, globalIx: map[string]int{}}
 	for _, g := range globals {
 		u.global(g)
+	}
+	places := 0
+	if count {
+		u.places, places = syntax.Places(m)
 	}
 	root := newScope(scModule, nil)
 	an.in(root, m, func() { an.stmts(m.Body) })
@@ -110,13 +116,14 @@ func CompileWith(m *syntax.Module, name string, pkg, value bool, globals []strin
 	c.stmts(body)
 	if last != nil {
 		c.at(last.Pos)
+		c.count(last, 0)
 		c.expr(last.X)
 		c.emit(OpReturn, 0)
 	} else {
 		c.returnNone()
 	}
 	code := c.finish()
-	return &Module{Name: name, File: m.File, Package: pkg, Globals: u.globals, Code: code}, nil
+	return &Module{Name: name, File: m.File, Package: pkg, Globals: u.globals, Places: places, Code: code}, nil
 }
 
 func (u *unit) newCompiler(s *scope, name string, kind Kind, p syntax.Pos) *compiler {
@@ -472,8 +479,16 @@ func (c *compiler) stmts(b []syntax.Stmt) {
 	}
 }
 
+// count counts a place, see syntax.Places.
+func (c *compiler) count(node any, i int) {
+	if at, ok := c.u.places[node]; ok {
+		c.emit(OpCount, at+i)
+	}
+}
+
 func (c *compiler) stmt(s syntax.Stmt) {
 	c.at(s.Position())
+	c.count(s, 0)
 	switch s := s.(type) {
 	case *syntax.ExprStmt:
 		if _, ok := s.X.(*syntax.Const); ok {
@@ -1610,10 +1625,12 @@ func (c *compiler) compLoop(x *syntax.Comp, i, n int, gen bool) {
 	c.mark(top)
 	c.at(g.Target.Position())
 	c.jump(OpForIter, end)
+	c.count(x, 2*i)
 	c.store(g.Target)
 	for _, f := range g.Ifs {
 		c.cond(f, top)
 	}
+	c.count(x, 2*i+1)
 	c.compLoop(x, i+1, n, gen)
 	c.jump(OpJump, top)
 	c.mark(end)
