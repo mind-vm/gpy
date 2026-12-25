@@ -379,3 +379,52 @@ func mailAgents(t testing.TB, e *engine.Engine, tenant, model string) {
 		}
 	}
 }
+
+// A loop with a handler for each error: the scenarios can show every way.
+func TestProposalWithLoop(t *testing.T) {
+	o := mailOptions(t)
+	code := `from workflow import AgentError, WorkflowTimeout, agent
+def workflow(input):
+    out = []
+    for m in input["mails"]:
+        try:
+            r = agent("einordnen", m, timeout="1h")
+        except AgentError:
+            out.append("gescheitert")
+            continue
+        except WorkflowTimeout:
+            out.append("zu langsam")
+            continue
+        out.append(r["art"])
+    return out
+`
+	good, bad, slow := `{ returns: { art: anfrage, zusammenfassung: x } }`, `{ error: kaputt }`, `llm: [ { script: 'sleep(7200000); answer({ art: "anfrage", zusammenfassung: "x" })' } ]`
+	agents := map[string]engine.Definition{"einordnen": {ID: "einordnen", Kind: engine.KindAgent, Version: 1, Model: "m",
+		OutputSchema: json.RawMessage(`{"type":"object","required":["art","zusammenfassung"],"properties":{"art":{"type":"string"},"zusammenfassung":{"type":"string"}}}`)}}
+	check := func(answers ...string) string {
+		t.Helper()
+		in := engine.CheckInput{Agents: agents, Criteria: []engine.Criterion{{ID: "K1", Text: "x"}},
+			Definition: engine.Definition{ID: "w", Kind: engine.KindWorkflow, Language: "python", Code: code, Agents: map[string]int{"einordnen": 1}}}
+		for i, a := range answers {
+			sc, err := scenario.Parse([]byte(fmt.Sprintf("name: s%d\nworkflow: w\ncriteria: [K1]\ninput: { mails: [1, 2] }\nagents: { einordnen: { %s } }\nexpect: { status: completed }", i, a)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			in.Scenarios = append(in.Scenarios, sc)
+		}
+		pc, err := engine.CheckProposal(context.Background(), engine.Options{Languages: o.Languages}, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(pc.Blockers, "; ")
+	}
+	if got := check("sequence: ["+good+", "+bad+"]", slow); got != "" {
+		t.Errorf("every way is taken: %s", got)
+	}
+	if got := check("sequence: [" + good + ", " + bad + "]"); !strings.Contains(got, "WorkflowTimeout is taken by no scenario") || strings.Contains(got, "AgentError is taken") {
+		t.Errorf("no timeout: %s", got)
+	}
+	if got := check("sequence: [" + good + ", " + good + "]"); !strings.Contains(got, "AgentError is taken by no scenario") || strings.Contains(got, "in input") {
+		t.Errorf("no error: %s", got)
+	}
+}
