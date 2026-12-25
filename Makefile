@@ -13,7 +13,7 @@ quick: ## Run lint, test and adapter, about 20 seconds
 
 lint: ## Check formatting and run go vet, also for Linux and Windows
 test: ## Run the tests
-adapter: ## Run the tests of the thinking-core adapter
+adapter: ## Run the tests of the adapters for thinking-core
 race: ## Run the tests with the race detector
 fuzz: ## Fuzz every target for 10 seconds
 linux: ## Run the tests in a Linux container, needs Docker

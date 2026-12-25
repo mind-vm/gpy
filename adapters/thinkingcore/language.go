@@ -91,7 +91,7 @@ func (l *Language) Run(ctx context.Context, sb *sandbox.Sandbox, script string, 
 	if err != nil {
 		return "", nil, err
 	}
-	if err := r.host.Func("def answer(result: object) -> None", r.function(sb.Runtime().Get("answer"), 1)); err != nil {
+	if err := r.Global("answer", "", "def answer(result: object) -> None"); err != nil {
 		return "", nil, err
 	}
 	inputs, vars, err := readState(state)

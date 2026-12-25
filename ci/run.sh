@@ -8,7 +8,15 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-adapter=adapters/thinkingcore
+adapters="adapters/thinkingcore adapters/workflow"
+
+# in_adapters COMMAND... runs a command in the module of every adapter.
+in_adapters() {
+	local d
+	for d in $adapters; do
+		(cd "$d" && "$@") || return 1
+	done
+}
 
 # binary ARCH builds the tests for Linux, to run without Go.
 binary() {
@@ -19,12 +27,12 @@ step_lint() {
 	local files
 	files=$(gofmt -l .) || return 1
 	[ -z "$files" ] || { echo "gofmt: $files"; return 1; }
-	go vet ./... && (cd $adapter && go vet ./...) &&
+	go vet ./... && in_adapters go vet ./... &&
 		GOOS=linux GOARCH=amd64 go vet . && GOOS=windows GOARCH=amd64 go vet .
 }
 step_test() { go test ./...; }
-step_adapter() { (cd $adapter && go test ./...); }
-step_race() { go test -race ./... && (cd $adapter && go test -race .); }
+step_adapter() { in_adapters go test ./...; }
+step_race() { go test -race ./... && in_adapters go test -race .; }
 step_fuzz() {
 	local f
 	for f in $(grep -ho '^func Fuzz[A-Za-z]*' ./*_test.go | cut -c6-); do
