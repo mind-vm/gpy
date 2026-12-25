@@ -69,6 +69,14 @@ Die Engine prüft den Vorschlag wie jeden anderen: Szenarien, Kriterien, Abdecku
 
 Einen ganzen Durchlauf zeigt das Beispiel [Kundenmail](testdata/kundenmail): Mail einordnen, Reklamation erfassen, Antwort freigeben lassen, senden.
 
+## Beispiel: tägliche Übersicht
+
+[tagespost](testdata/tagespost/workflow.py) liest neue Mails, lässt jede von einem Agenten zusammenfassen und schickt eine Übersicht. Es zeigt drei Dinge, die man dabei leicht falsch macht:
+
+- **Eine Mail scheitert:** `try` um jeden einzelnen Aufruf. In einem gemeinsamen `all_of` ginge die ganze Übersicht verloren.
+- **Mehr als 20 Mails:** Ein Lauf darf höchstens 20 Agenten starten. Der Rest geht mit `continue_as_new` in den nächsten Lauf.
+- **Empfänger:** Steht eine Zieladresse auch in einer fremden Mail, wartet die Engine vor dem Senden auf eine Freigabe. Für Post an sich selbst gibt es deshalb eine Funktion ohne Empfänger, den kennt nur die Anwendung.
+
 ## Getestet
 
 - **Beispiel Rechnungsfreigabe:** Die acht Szenarien von thinking-core laufen unverändert. Die Berichte sind bis auf Positionen und den Programmtext gleich, ebenso das Ablaufbild und die Kästen, durch die die Läufe gehen.
