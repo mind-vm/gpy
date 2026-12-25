@@ -50,7 +50,7 @@ func (p *Python) Catalog(c engine.Catalog) string {
 	for _, e := range c.Effects {
 		note := fmt.Sprintf("pack %q, %s; it is carried out after this step, and the script gets only a receipt", e.Name, e.Class)
 		if e.Class == "irreversible" {
-			note += ". List it in allow_irreversible if it may run without asking"
+			note += ". List it in allow_irreversible too, or the engine asks a person before each call, even after approve() or review()"
 		}
 		if !p.declare(&b, e.Name, note) {
 			missing(e.Name)

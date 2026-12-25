@@ -213,15 +213,87 @@ func TestCatalog(t *testing.T) {
 	if want := read(t, golden); got != want {
 		t.Errorf("the catalog changed; run with -update and read the diff\n%s", got)
 	}
-	_, example, _ := strings.Cut(guide, "# Example:\n#\n")
-	example = strings.ReplaceAll(strings.ReplaceAll(example, "\n# ", "\n"), "\n#\n", "\n\n")
-	if err := p.Check(strings.TrimPrefix(example, "# "), map[string]bool{"classify": true}); err != nil {
-		t.Errorf("the example: %v\n%s", err, example)
+	if err := p.Check(guideExample(t, "# Example:\n#\n"), map[string]bool{"classify": true}); err != nil {
+		t.Errorf("the example: %v", err)
+	}
+	_, loop, _ := strings.Cut(guide, "timeout of its own:\n")
+	loop, _, ok := strings.Cut(loop, "\n#\n")
+	loop = "from workflow import agent, all_of, AgentError, WorkflowTimeout\ndef workflow(input):\n    failed = []\n    for x in input:\n" +
+		strings.ReplaceAll("\n"+loop, "\n# ", "\n    ") + "\n    return failed\n"
+	if err := p.Check(loop, map[string]bool{"read": true}); !ok || err != nil {
+		t.Errorf("the loop: %v\n%s", err, loop)
 	}
 	for w := range words {
 		if !strings.Contains(guide, "def "+w+"(") {
 			t.Errorf("the guide does not mention %s", w)
 		}
+	}
+}
+
+// guideExample is the script in the guide after head.
+func guideExample(t *testing.T, head string) string {
+	t.Helper()
+	_, s, ok := strings.Cut(guide, head)
+	if !ok {
+		t.Fatalf("the guide has no %q", head)
+	}
+	if i := strings.Index(s, "# from workflow import"); i >= 0 {
+		s = s[i:]
+	}
+	var b strings.Builder
+	for l := range strings.Lines(s) {
+		code := strings.TrimPrefix(strings.TrimPrefix(l, "#"), " ")
+		if b.Len() > 0 && strings.TrimSpace(code) != "" && code[0] != ' ' && !strings.HasPrefix(code, "def ") && !strings.HasPrefix(code, "LIMIT") {
+			break // the text after the script
+		}
+		b.WriteString(code)
+	}
+	return b.String()
+}
+
+// The draft in the guide is one the engine finds ready: a model copies it.
+func TestGuideDraft(t *testing.T) {
+	_, line, ok := strings.Cut(guide, "\n# {\"description\"")
+	line, _, _ = strings.Cut(line, "\n")
+	var def map[string]any
+	if err := json.Unmarshal([]byte(strings.Replace(`{"description"`+line, `"code": code`, `"code": ""`, 1)), &def); !ok || err != nil {
+		t.Fatalf("no draft in the guide: %v", err)
+	}
+	delete(def, "code")
+	def["id"], def["kind"], def["language"], def["code_file"] = "requests", "workflow", "python", "workflow.py"
+	dir, scenarios := t.TempDir(), t.TempDir()
+	b, _ := json.Marshal(def)
+	write(t, filepath.Join(dir, "requests.json"), string(b))
+	write(t, filepath.Join(dir, "workflow.py"), guideExample(t, "# Example with functions"))
+	write(t, filepath.Join(dir, "read_request.json"), `{"id": "read_request", "model": "test", "system_prompt": "x",
+		"output_schema": {"type": "object", "required": ["request"], "properties": {"request": {"type": "boolean"}, "answer": {"type": "string"}}}}`)
+	for name, rest := range map[string]string{
+		"changed": `"agents": {"read_request": {"returns": {"request": true, "answer": "Draft."}}},
+			"answers": {"approvals": {"review:sales": {"decision": "approve", "edits": {"text": "It costs 20 EUR."}}}},
+			"expect": {"status": "completed", "output": {"result": "answered"}, "approvals": [{"call": "review:sales"}],
+				"effects": [{"call": "createTask", "contains": "ada@example.org", "count": 1}, {"call": "sendMail", "target": "ada@example.org", "contains": "It costs 20 EUR.", "count": 1}]}`,
+		"denied": `"agents": {"read_request": {"returns": {"request": true, "answer": "Draft."}}},
+			"answers": {"approvals": {"review:sales": "deny"}},
+			"expect": {"status": "completed", "output": {"result": "not answered"}, "never": ["sendMail"]}`,
+		"no_request": `"agents": {"read_request": {"returns": {"request": false}}},
+			"expect": {"status": "completed", "output": {"result": "not a request"}, "never": ["createTask", "sendMail"]}`,
+	} {
+		write(t, filepath.Join(scenarios, name+".yaml"), `{"name": "`+name+`", "workflow": "requests", "criteria": ["K1"],
+			"input": {"from": "ada@example.org", "text": "What does it cost?"}, `+rest+`}`)
+	}
+	task := sandbox.Pack{Name: "createTask", Description: "adds a task", Prompt: "declare function createTask(list: string, text: string): { id: string };",
+		Funcs: []sandbox.FuncSpec{{Name: "createTask", Class: sandbox.Write,
+			Handler:  func(sandbox.Call) (any, error) { return map[string]any{"id": "1"}, nil },
+			Simulate: func(sandbox.Call, *sandbox.SimState) (any, error) { return map[string]any{"id": "1"}, nil }}}}
+	caps := map[string]agentloop.Capability{"createTask": {Name: "createTask", Description: task.Description,
+		Build: func(agentloop.BuildContext) ([]sandbox.Pack, error) { return []sandbox.Pack{task}, nil }}}
+	_, effects, _ := mailHost(nil)
+	o := cli.Options{Capabilities: caps, Effects: effects, Languages: map[string]engine.Language{"python": newPython(t, Config{Funcs: []thinkingcore.Func{
+		{Name: "createTask", Signature: "def create_task(list: str, text: str) -> dict"},
+		{Name: "sendMail", Signature: "def send_mail(to: str, subject: str, text: str) -> dict"}}})}}
+	pc := proposeCheck(t, o, dir, "requests", scenarios, write(t, filepath.Join(t.TempDir(), "criteria.json"), `[{"id": "K1", "text": "a"}]`))
+	if pc.Status != engine.CheckReady || len(pc.Mutants) < 5 {
+		t.Errorf("%s %q %+v", pc.Status, pc.Blockers, pc.Mutants)
 	}
 }
 
