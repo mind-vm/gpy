@@ -1115,7 +1115,10 @@ func (vm *VM) newClass(desc *Tuple, bases, kwv []Value, module string, body *fco
 	if len(c.bases) == 0 {
 		c.bases = []*Class{clsObject}
 	}
-	mro, ok := linearize(c)
+	mro, ok, err := vm.linearize(c)
+	if err != nil {
+		return nil, err
+	}
 	if !ok {
 		return nil, vm.raise(excTypeError, "Cannot create a consistent method resolution order (MRO) for bases %s", baseNames(c.bases))
 	}
@@ -1138,7 +1141,7 @@ func baseNames(b []*Class) string {
 }
 
 // linearize computes the C3 method resolution order.
-func linearize(c *Class) ([]*Class, bool) {
+func (vm *VM) linearize(c *Class) ([]*Class, bool, error) {
 	var seqs [][]*Class
 	for _, b := range c.bases {
 		seqs = append(seqs, b.mro)
@@ -1155,6 +1158,9 @@ func linearize(c *Class) ([]*Class, bool) {
 			}
 			empty = false
 			for _, t := range seqs {
+				if err := vm.workCheck(1 + len(t)/4); err != nil {
+					return nil, false, err
+				}
 				for i := 1; i < len(t); i++ {
 					if t[i] == s[0] {
 						continue pick
@@ -1165,10 +1171,10 @@ func linearize(c *Class) ([]*Class, bool) {
 			break
 		}
 		if empty {
-			return out, true
+			return out, true, nil
 		}
 		if next == nil {
-			return nil, false
+			return nil, false, nil
 		}
 		out = append(out, next)
 		for i, s := range seqs {

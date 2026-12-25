@@ -37,6 +37,9 @@ type SessionOptions struct {
 	Now     func() time.Time
 	Seed    *uint64
 	Sleep   bool
+
+	overdue func() // see vm.Options
+	grace   time.Duration
 }
 
 // Session runs several scripts one after the other in the same sandbox.
@@ -51,16 +54,17 @@ type Session struct {
 	// host functions still to be bound by the first run
 	hostGlobals map[string]vm.Value
 	res         *Result
+	record      func(*HostCall) // notes a host call in res
 	stdout      func(string)
 }
 
 // NewSession creates a session in this process.
 func NewSession(opt SessionOptions) *Session {
 	s := &Session{opt: opt}
-	o := vm.Options{Limits: opt.Limits.internal(), Now: opt.Now, Seed: opt.Seed, Sleep: opt.Sleep, Globals: map[string]vm.Value{}}
+	o := vm.Options{Limits: opt.Limits.internal(), Now: opt.Now, Seed: opt.Seed, Sleep: opt.Sleep, Globals: map[string]vm.Value{}, Overdue: opt.overdue, Grace: opt.grace}
 	o.Stdout = func(t string) { s.stdout(t) }
 	if opt.Host != nil {
-		opt.Host.bind(&o, func(c *vm.HostCall) { s.res.HostCalls = append(s.res.HostCalls, *c) })
+		opt.Host.bind(&o, func(c *vm.HostCall) { s.record(c) })
 	}
 	s.vm = vm.New(o)
 	s.hostGlobals = o.Globals
@@ -90,6 +94,7 @@ func (s *Session) Run(ctx context.Context, name, src string, opt ScriptOptions) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.res = &Result{}
+	s.record = s.res.recorder(s.opt.Limits.internal().Exchange)
 	if s.lost {
 		return s.res, ErrSessionLost
 	}

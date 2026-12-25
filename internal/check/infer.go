@@ -160,12 +160,13 @@ func (c *checker) signature(s *scope, f *syntax.FunctionDef, cls *class) *functi
 type env map[*binding]*typ
 
 // snapshot and restore the flow-sensitive types of all visible names.
-func (s *scope) snapshot() env {
+func (c *checker) snapshot(s *scope) env {
 	e := env{}
 	for p := s; p != nil; p = p.parent {
 		for _, b := range p.names {
 			e[b] = b.t
 		}
+		c.spend(len(p.names))
 		if p.kind == "func" {
 			break
 		}
@@ -211,6 +212,7 @@ func (c *checker) block(s *scope, body []syntax.Stmt) bool {
 }
 
 func (c *checker) stmt(s *scope, st syntax.Stmt) bool {
+	c.spend(1)
 	switch st := st.(type) {
 	case *syntax.ExprStmt:
 		c.expr(s, st.X)
@@ -325,7 +327,7 @@ func (c *checker) stmt(s *scope, st syntax.Stmt) bool {
 		c.importFrom(s, st)
 	case *syntax.If:
 		c.expr(s, st.Cond)
-		before := s.snapshot()
+		before := c.snapshot(s)
 		c.narrow(s, st.Cond, true)
 		typing := isTypeChecking(st.Cond)
 		if typing {
@@ -335,7 +337,7 @@ func (c *checker) stmt(s *scope, st syntax.Stmt) bool {
 		if typing {
 			c.quiet--
 		}
-		after := s.snapshot()
+		after := c.snapshot(s)
 		before.restore()
 		c.narrow(s, st.Cond, false)
 		d2 := c.block(s, st.Else)
@@ -373,7 +375,7 @@ func (c *checker) stmt(s *scope, st syntax.Stmt) bool {
 		}
 		c.block(s, st.Body) // an exit method may swallow exceptions
 	case *syntax.Try:
-		before := s.snapshot()
+		before := c.snapshot(s)
 		if len(st.Handlers) > 0 {
 			c.guarded++
 		}
@@ -381,11 +383,11 @@ func (c *checker) stmt(s *scope, st syntax.Stmt) bool {
 		if len(st.Handlers) > 0 {
 			c.guarded--
 		}
-		body := s.snapshot()
+		body := c.snapshot(s)
 		if !d {
 			d = c.block(s, st.Else)
 		}
-		end := s.snapshot()
+		end := c.snapshot(s)
 		all := d
 		for i, h := range st.Handlers {
 			before.restore()
@@ -401,10 +403,10 @@ func (c *checker) stmt(s *scope, st syntax.Stmt) bool {
 			}
 			if !c.block(s, h.Body) {
 				if all {
-					end = s.snapshot()
+					end = c.snapshot(s)
 				} else {
 					end.merge()
-					end = s.snapshot()
+					end = c.snapshot(s)
 				}
 				all = false
 			}
@@ -437,7 +439,7 @@ func (c *checker) stmt(s *scope, st syntax.Stmt) bool {
 		}
 	case *syntax.Match:
 		c.expr(s, st.Subject)
-		before := s.snapshot()
+		before := c.snapshot(s)
 		var end env
 		dead := true
 		total := false
@@ -454,7 +456,7 @@ func (c *checker) stmt(s *scope, st syntax.Stmt) bool {
 				if end != nil {
 					end.merge()
 				}
-				end = s.snapshot()
+				end = c.snapshot(s)
 				dead = false
 			}
 		}
@@ -529,15 +531,25 @@ func hasBreak(b []syntax.Stmt) bool {
 }
 
 // loop checks a loop body with the types reached after earlier iterations.
+//
+// A loop within a pass that only finds types is checked once: with all passes
+// at every level, their number would be a power of the depth.
 func (c *checker) loop(s *scope, body func()) {
-	before := s.snapshot()
+	before := c.snapshot(s)
+	if c.loops > 0 {
+		body()
+		before.merge()
+		return
+	}
 	c.quiet++
+	c.loops++
 	for range 2 {
 		body()
 		before.merge()
 	}
+	c.loops--
 	c.quiet--
-	start := s.snapshot()
+	start := c.snapshot(s)
 	body()
 	start.merge()
 }
@@ -746,7 +758,7 @@ func (c *checker) importFrom(s *scope, st *syntax.ImportFrom) {
 			continue
 		}
 		if ok && !names[n.Name] && !vm.HasModule(st.Module+"."+n.Name) && (c.env.Local == nil || c.env.Local(st.Module+"."+n.Name) == nil) {
-			c.err(n.Pos, "unknown-import", "cannot import '%s' from '%s'%s", n.Name, st.Module, suggest(n.Name, names))
+			c.err(n.Pos, "unknown-import", "cannot import '%s' from '%s'%s", n.Name, st.Module, c.suggest(n.Name, names))
 		}
 		as := n.As
 		if as == "" {
@@ -760,7 +772,11 @@ func (c *checker) importFrom(s *scope, st *syntax.ImportFrom) {
 	}
 }
 
-func suggest(n string, names map[string]bool) string {
+func (c *checker) suggest(n string, names map[string]bool) string {
+	if !c.mayHint() {
+		return ""
+	}
+	c.spend(len(names))
 	best, bd := "", 3
 	for x := range names {
 		if d := distance(n, x, 3); d < bd || d == bd && best != "" && x < best {
@@ -1305,6 +1321,7 @@ func iterMsg(t, x *typ) string {
 }
 
 func (c *checker) expr(s *scope, x syntax.Expr) *typ {
+	c.spend(1)
 	switch x := x.(type) {
 	case nil:
 		return tNone
@@ -1362,7 +1379,7 @@ func (c *checker) expr(s *scope, x syntax.Expr) *typ {
 		}
 		return t
 	case *syntax.BoolOp:
-		before := s.snapshot()
+		before := c.snapshot(s)
 		var ts []*typ
 		for i, v := range x.Vals {
 			t := c.expr(s, v)
@@ -1462,7 +1479,7 @@ func (c *checker) expr(s *scope, x syntax.Expr) *typ {
 		return &typ{k: kFunc, fn: fn}
 	case *syntax.IfExp:
 		c.expr(s, x.Cond)
-		before := s.snapshot()
+		before := c.snapshot(s)
 		c.narrow(s, x.Cond, true)
 		a := c.expr(s, x.Then)
 		before.restore()
@@ -1512,7 +1529,7 @@ func (c *checker) hashable(p syntax.Pos, t *typ, what string) {
 
 func (c *checker) comp(s *scope, x *syntax.Comp) *typ {
 	in := c.newScope("comp", s)
-	saved := s.snapshot()
+	saved := c.snapshot(s)
 	for i, g := range x.Gens {
 		from := in
 		if i == 0 {
@@ -1788,7 +1805,7 @@ func (c *checker) attrOf(x *syntax.Attribute, whole, p *typ) *typ {
 		}
 		names, ok := c.moduleNames(p.name)
 		if ok && !names[x.Name] && !strings.HasPrefix(x.Name, "__") && !vm.HasModule(p.name+"."+x.Name) && (c.env.Local == nil || c.env.Local(p.name+"."+x.Name) == nil) {
-			c.err(x.Pos, "attribute", "module '%s' has no attribute '%s'%s", p.name, x.Name, suggest(x.Name, names))
+			c.err(x.Pos, "attribute", "module '%s' has no attribute '%s'%s", p.name, x.Name, c.suggest(x.Name, names))
 		}
 		return tAny
 	case kInst:
@@ -1815,7 +1832,7 @@ func (c *checker) attrOf(x *syntax.Attribute, whole, p *typ) *typ {
 			}
 		}
 		add(p.cls)
-		c.clash(x.Pos, []*typ{whole}, "attribute", "'%s' object has no attribute '%s'%s", p.cls.name, x.Name, suggest(x.Name, names))
+		c.clash(x.Pos, []*typ{whole}, "attribute", "'%s' object has no attribute '%s'%s", p.cls.name, x.Name, c.suggest(x.Name, names))
 		return nil
 	case kClass:
 		if p.cls.def == nil {
@@ -1835,7 +1852,7 @@ func (c *checker) attrOf(x *syntax.Attribute, whole, p *typ) *typ {
 		return tAny
 	}
 	if !attrs[x.Name] {
-		c.clash(x.Pos, []*typ{whole}, "attribute", "%s has no attribute '%s'%s", p, x.Name, suggest(x.Name, attrs))
+		c.clash(x.Pos, []*typ{whole}, "attribute", "%s has no attribute '%s'%s", p, x.Name, c.suggest(x.Name, attrs))
 		return nil
 	}
 	if f := methodRet[n+"."+x.Name]; f != nil {
@@ -2056,7 +2073,7 @@ func (c *checker) arguments(x *syntax.Call, f *function, args, kw []*typ, star b
 			for _, p := range params {
 				names[p.name] = true
 			}
-			c.err(k.Val.Position(), "argument-name", "%s() has no parameter '%s'%s", f.name, k.Name, suggest(k.Name, names))
+			c.err(k.Val.Position(), "argument-name", "%s() has no parameter '%s'%s", f.name, k.Name, c.suggest(k.Name, names))
 		}
 	}
 	if star {

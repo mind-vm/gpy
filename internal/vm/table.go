@@ -342,6 +342,7 @@ func (vm *VM) hash(v Value) (uint64, error) {
 		if o.mut {
 			return 0, vm.raise(excTypeError, "unhashable type: 'bytearray'")
 		}
+		vm.work(len(o.b) / 64)
 		return hashString(string(o.b)) + 1, nil
 	case *Tuple:
 		if err := vm.enter(); err != nil {
@@ -363,6 +364,9 @@ func (vm *VM) hash(v Value) (uint64, error) {
 	case *Set:
 		if !o.frozen {
 			break
+		}
+		if err := vm.workCheck(len(o.d.ents) / 16); err != nil {
+			return 0, err
 		}
 		h := uint64(o.d.live)
 		for i := range o.d.ents {

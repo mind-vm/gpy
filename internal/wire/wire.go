@@ -188,6 +188,27 @@ type decoder struct {
 	b       []byte
 	ordered bool
 	depth   int
+	zones   map[string]*time.Location // nil for names that are no zone
+}
+
+// maxZones is the number of different time zones read for one message. There
+// are fewer real ones; further names are only offsets.
+const maxZones = 1000
+
+// zone loads a time zone once per message: loading takes longer and more
+// memory than a value may cost its sender.
+func (d *decoder) zone(name string) *time.Location {
+	l, ok := d.zones[name]
+	if !ok && name != "" && len(d.zones) < maxZones {
+		if z, err := time.LoadLocation(name); err == nil {
+			l = z
+		}
+		if d.zones == nil {
+			d.zones = map[string]*time.Location{}
+		}
+		d.zones[name] = l
+	}
+	return l
 }
 
 // Decode decodes one value. Dicts become map[string]any or, if ordered is
@@ -305,7 +326,7 @@ func (d *decoder) val() (any, error) {
 		}
 		loc := time.UTC
 		if locName != "UTC" {
-			if l, err := time.LoadLocation(locName); locName != "" && err == nil {
+			if l := d.zone(locName); l != nil {
 				loc = l
 			} else if off != 0 || name != "UTC" {
 				loc = time.FixedZone(name, int(off))

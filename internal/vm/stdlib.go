@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"encoding/binary"
 	"math"
 	"math/big"
 	"math/rand/v2"
@@ -982,6 +983,10 @@ func (c *cmpKey) compareTo(vm *VM, b Value) (int, bool) {
 		vm.deferred = err
 		return 0, true
 	}
+	if !r.isNum() {
+		vm.deferred = vm.raise(excTypeError, "the function of cmp_to_key must return a number, not %s", typeName(r))
+		return 0, true
+	}
 	return numCmp(r, Int(0)), true
 }
 
@@ -1496,6 +1501,7 @@ func initItertools() {
 			if err != nil {
 				return None, err
 			}
+			defer vm.pin(obj(l))()
 			refs = append(refs, obj(l))
 			pools = append(pools, l.items)
 		}
@@ -1922,14 +1928,15 @@ func initRandom() {
 		if n.IsInt64() {
 			return big.NewInt(vm.rand().Int64N(n.Int64()))
 		}
+		bits := n.BitLen() // as many random bits are below n at least every second time
+		b := make([]byte, (bits+63)/64*8)
 		r := new(big.Int)
 		for {
-			r.SetInt64(0)
-			for i := 0; i < n.BitLen(); i += 64 {
-				r.Lsh(r, 64)
-				r.Add(r, new(big.Int).SetUint64(vm.rand().Uint64()))
+			for i := 0; i < len(b); i += 8 {
+				binary.BigEndian.PutUint64(b[i:], vm.rand().Uint64())
 			}
-			r.Rsh(r, uint(r.BitLen()-min(r.BitLen(), n.BitLen())))
+			r.SetBytes(b)
+			r.Rsh(r, uint(len(b)*8-bits))
 			if r.Cmp(n) < 0 {
 				return r
 			}
@@ -2202,12 +2209,14 @@ func initTime() {
 			t := time.Now()
 			timer := time.NewTimer(time.Duration(min(f, 1e6) * 1e9))
 			defer timer.Stop()
+			vm.waiting.Store(true)
 			select {
 			case <-timer.C:
 			case <-vm.ctx.Done():
 				vm.stop.Store(true)
 				vm.force()
 			}
+			vm.waiting.Store(false)
 			vm.hostTime += time.Since(t)
 			return None, nil
 		}, "sleep"),

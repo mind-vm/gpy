@@ -128,12 +128,13 @@ type VarsPart struct {
 
 // MergeVars combines variables of several scripts for RunOptions.Vars. A name
 // in a later part replaces the one before. Names that do not exist are
-// ignored. The limits are those of a run, Memory and Exchange are used.
+// ignored. The limits are those of a run. It reads the variables in the
+// application, so give it a short ExecTime if scripts are not trusted.
 func MergeVars(limits Limits, parts ...VarsPart) ([]byte, error) {
 	l := limits.internal()
 	in := make([]vm.VarsPart, len(parts))
 	for i, p := range parts {
 		in[i] = vm.VarsPart(p)
 	}
-	return vm.MergeVars(in, l.Exchange, l.Memory)
+	return vm.MergeVars(in, l)
 }

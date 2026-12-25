@@ -801,3 +801,89 @@ days
 		}
 	})
 }
+
+// What a script passes to host functions or returns must not fill the memory of
+// the application, nor keep it busy.
+func TestPoolApplicationMemory(t *testing.T) {
+	both(t, func(t *testing.T, iso gpy.Isolation) {
+		p := newPool(t, gpy.PoolConfig{Isolation: iso})
+		h := gpy.NewHost()
+		got := 0
+		if err := h.Func("def tool(x: object, y: object = None)", func(x, y any) { got++ }); err != nil {
+			t.Fatal(err)
+		}
+		opt := gpy.RunOptions{Host: h, Limits: gpy.Limits{Exchange: 1 << 20}}
+		res, err := p.Run(bg, gpy.Job{Name: "a.py", RunOptions: opt, Source: "tool(1, y=[2, {'a': b'b'}])\nx = 'a' * 400_000\nfor i in range(20): tool([x], y=x[:i])\ntool(1)"})
+		if err != nil || got != 22 || len(res.HostCalls) != 22 {
+			t.Fatal(err, got, len(res.HostCalls))
+		}
+		size, left := 0, 0
+		for _, c := range res.HostCalls {
+			if c.Name != "tool" || c.ArgsLeft != (c.Args == nil) {
+				t.Errorf("%+v", c)
+			}
+			if c.ArgsLeft {
+				left++
+			} else if l, ok := c.Args[0].([]any); ok {
+				size += len(l[0].(string))
+			}
+		}
+		if size != 800_000 || left != 19 || res.HostCalls[0].ArgsLeft {
+			t.Errorf("kept %d bytes, left out %d", size, left)
+		}
+
+		start := time.Now()
+		res, err = p.Run(bg, gpy.Job{Name: "a.py", Source: "from datetime import datetime\nfrom zoneinfo import ZoneInfo\n[datetime(2025, 7, 1, tzinfo=ZoneInfo('Europe/Berlin'))] * 100_000"})
+		if err != nil || len(res.Value.([]any)) != 100_000 || fmt.Sprint(res.Value.([]any)[99_999]) != "2025-07-01 00:00:00 +0200 CEST" {
+			t.Fatal(err)
+		}
+		if d := time.Since(start); d > 2*time.Second { // it took 2 s and more to load as many zones
+			t.Errorf("%v for time values", d)
+		}
+	})
+}
+
+// Without a configuration, one tenant must not get all of a pool. An
+// application without tenants has no such limit.
+func TestPoolTenantDefaults(t *testing.T) {
+	for tenant, want := range map[string]int{"a": 2, "": 4} {
+		p := newPool(t, gpy.PoolConfig{Isolation: gpy.InProcess, MaxConcurrent: 4})
+		var running, most atomic.Int64
+		h := gpy.NewHost()
+		if err := h.Func("def wait()", func() {
+			for n := running.Add(1); ; {
+				if m := most.Load(); n <= m || most.CompareAndSwap(m, n) {
+					break
+				}
+			}
+			time.Sleep(100 * time.Millisecond)
+			running.Add(-1)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				if _, err := p.Run(bg, gpy.Job{Tenant: tenant, Name: "a.py", Source: "wait()", RunOptions: gpy.RunOptions{Host: h}}); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		if got := int(most.Load()); got != want {
+			t.Errorf("tenant %q: %d at the same time, want %d", tenant, got, want)
+		}
+		sessions := 0
+		for range 5 {
+			ctx, cancel := context.WithTimeout(bg, 50*time.Millisecond)
+			if s, err := p.Session(ctx, tenant, gpy.SessionOptions{}); err == nil {
+				sessions++
+				defer s.Close()
+			}
+			cancel()
+		}
+		if sessions != want {
+			t.Errorf("tenant %q: %d sessions, want %d", tenant, sessions, want)
+		}
+	}
+}

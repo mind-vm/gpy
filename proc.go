@@ -251,6 +251,7 @@ func (w *proc) run(ctx context.Context, m *runMsg, opt *RunOptions, res *Result)
 		done    = ctx.Done()
 		expired <-chan time.Time
 	)
+	record := res.recorder(lim.Exchange)
 	stop := func() {
 		if done != nil {
 			done = nil
@@ -313,7 +314,7 @@ func (w *proc) run(ctx context.Context, m *runMsg, opt *RunOptions, res *Result)
 			if err = ctx.Err(); err == nil {
 				v, err = vm.CallHost(ctx, funcs[c.Name], c)
 				c.Duration, c.Err = time.Since(start), err
-				res.HostCalls = append(res.HostCalls, *c)
+				record(c)
 			}
 			if ctx.Err() != nil {
 				if done == nil { // the worker waited for us, not we for it
@@ -374,6 +375,8 @@ func (w *proc) exitError(lim vm.Limits) error {
 	switch w.cmd.ProcessState.ExitCode() {
 	case exitMemory:
 		return &LimitError{Kind: vm.LimitMemory, Limit: lim.Memory}
+	case exitOverdue:
+		return &LimitError{Kind: vm.LimitTime, Limit: int64(lim.ExecTime)}
 	case exitDeadline:
 		return &LimitError{Kind: vm.LimitCanceled, Cause: context.DeadlineExceeded}
 	}

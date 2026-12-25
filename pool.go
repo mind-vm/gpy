@@ -35,9 +35,11 @@ type PoolConfig struct {
 	MemoryBudget  int64 // sum of the memory limits of all runs and sessions [MaxConcurrent * DefaultLimits.Memory]
 	Queue         int   // waiting requests; more are rejected with ErrBusy [100]
 
-	// Limits per tenant, so that none can block the others.
-	TenantConcurrent int           // [no limit]
-	TenantSessions   int           // [no limit]
+	// Limits per tenant, so that none can block the others. Negative means no
+	// limit. The defaults of the first two do not apply to the tenant "", for
+	// applications that have none.
+	TenantConcurrent int           // [half of MaxConcurrent, at least 1]
+	TenantSessions   int           // [as many as fit in half of MemoryBudget, at least 1]
 	TenantQueue      int           // [a quarter of Queue]
 	TenantSteps      int64         // steps per TenantWindow; may be exceeded by runs already started [no limit]
 	TenantWindow     time.Duration // [1 minute]
@@ -361,8 +363,8 @@ func (p *Pool) pick() *ticket {
 					return t
 				}
 			}
-			if t.slot && p.cfg.TenantConcurrent > 0 && tn.running >= p.cfg.TenantConcurrent ||
-				t.session && p.cfg.TenantSessions > 0 && tn.sessions >= p.cfg.TenantSessions {
+			if t.slot && over(tn, tn.running, p.cfg.TenantConcurrent, p.cfg.MaxConcurrent/2) ||
+				t.session && over(tn, tn.sessions, p.cfg.TenantSessions, int(p.cfg.MemoryBudget/2/max(1, t.mem))) {
 				if p.held == t {
 					p.held = nil
 				}
@@ -385,6 +387,15 @@ func (p *Pool) pick() *ticket {
 		}
 	}
 	return nil
+}
+
+// over tells whether a tenant already has as much as it may, by the
+// configuration or by default.
+func over(t *tenant, n, limit, def int) bool {
+	if limit == 0 && t.name != "" {
+		limit = max(1, def)
+	}
+	return limit > 0 && n >= limit
 }
 
 func (p *Pool) release(t *ticket) {
@@ -525,7 +536,7 @@ func (p *Pool) finish(t *ticket, info RunInfo, lim Limits, started bool) {
 	case errors.As(info.Err, &le):
 		p.stats.LimitErrors++
 	}
-	if started && we != nil { // unknown: assume the worst
+	if started && steps == 0 && (we != nil || le != nil) { // unknown: assume the worst
 		steps = max(0, pick(lim.Steps, DefaultLimits.Steps))
 	}
 	p.quota(t.tenant) // starts a new window if necessary

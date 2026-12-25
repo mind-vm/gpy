@@ -132,7 +132,7 @@ func (vm *VM) inRepr(o Object) bool {
 }
 func (vm *VM) reprDone() { vm.reprs = vm.reprs[:len(vm.reprs)-1] }
 
-func (vm *VM) reprSeq(o Object, items []Value, open, end string) (string, error) {
+func (vm *VM) reprSeq(o Object, items []Value, open, end string, names ...string) (string, error) {
 	if err := vm.enter(); err != nil {
 		return "", err
 	}
@@ -149,6 +149,9 @@ func (vm *VM) reprSeq(o Object, items []Value, open, end string) (string, error)
 		}
 		if i > 0 {
 			b.WriteString(", ")
+		}
+		if names != nil {
+			b.WriteString(names[i] + "=")
 		}
 		s, err := vm.repr(x)
 		if err != nil {
@@ -250,19 +253,7 @@ func (vm *VM) repr(v Value) (string, error) {
 		return vm.reprSeq(o, o.items, "[", "]")
 	case *Tuple:
 		if o.named != nil {
-			var b strings.Builder
-			b.WriteString(o.named.name + "(")
-			for i, x := range o.items {
-				s, err := vm.repr(x)
-				if err != nil {
-					return "", err
-				}
-				if i > 0 {
-					b.WriteString(", ")
-				}
-				b.WriteString(o.named.named[i] + "=" + s)
-			}
-			return b.String() + ")", nil
+			return vm.reprSeq(o, o.items, o.named.name+"(", ")", o.named.named...)
 		}
 		if len(o.items) == 1 {
 			return vm.reprSeq(o, o.items, "(", ",)")

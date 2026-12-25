@@ -77,7 +77,8 @@ func main() {
 - Die Worker sind dasselbe Programm, das sich selbst noch einmal startet. `WorkerMain` erkennt das und kehrt im Worker nie zurück. Davor darf nichts anderes passieren.
 - Host-Funktionen laufen weiterhin direkt in der Anwendung. Der Worker schickt nur Name und Argumente über eine Pipe.
 - Der Pool startet, überwacht und ersetzt die Worker. Nach `Close` ist keiner mehr übrig. Stirbt die Anwendung ohne `Close`, beenden sich die Worker selbst.
-- Fremde Skripte als `Source` übergeben, nicht als `Program`. Dann liest auch der Parser sie erst im Worker.
+- Fremde Skripte als `Source` mit `Check: true` übergeben, nicht als `Program`. Dann lesen und prüfen erst die Worker sie.
+- Ohne Angabe bekommt ein Mandant höchstens die Hälfte der Plätze und des Speichers für Sitzungen. Negative Werte heben das auf. Für den leeren Namen gilt es nicht.
 - `MaxRuns: 1` gibt jedem Lauf einen neuen Prozess. Das kostet rund 5 ms pro Lauf, ein wiederverwendeter Worker rund 0,03 ms (gemessen auf einem Mac).
 - `pool.Session` öffnet eine Sitzung, deren Variablen zwischen Läufen erhalten bleiben. Jede Sitzung hat einen eigenen Prozess. Ein erreichtes Limit beendet sie.
 - `Keep` und `Vars` geben Variablen von einem Skript an das nächste weiter, ohne einen Prozess zu belegen (siehe unten).

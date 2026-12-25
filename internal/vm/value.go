@@ -55,6 +55,13 @@ func Bool(b bool) Value {
 }
 func obj(o Object) Value { return Value{ref: o} }
 
+func (v Value) isNum() bool {
+	switch v.ref.(type) {
+	case *intTag, *floatTag, *boolTag, *BigInt:
+		return true
+	}
+	return false
+}
 func (v Value) isNone() bool { _, ok := v.ref.(*noneTag); return ok }
 func (v Value) bound() bool  { return v.ref != nil }
 func (v Value) f() float64   { return math.Float64frombits(v.n) }
