@@ -8,11 +8,12 @@ replace (
 )
 
 require (
-	github.com/mind-vm/goja v0.0.0-20261224232108-99caf2362b3c
+	github.com/jackc/pgx/v5 v5.13.0
+	github.com/mind-vm/goja v0.0.0-20261225082531-4cd37de490d8
 	github.com/mind-vm/gpy v0.1.1
 	github.com/mind-vm/gpy/adapters/thinkingcore v0.0.0-00010101000000-000000000000
-	github.com/mind-vm/thinking-core v0.16.2-0.20261225074901-619b2c5fa454
-	github.com/mind-vm/thinking-core/workflow v0.15.1-0.20261225074901-619b2c5fa454
+	github.com/mind-vm/thinking-core v0.16.2-0.20261225092808-a58fa32a72da
+	github.com/mind-vm/thinking-core/workflow v0.15.1-0.20261225092808-a58fa32a72da
 )
 
 require (
@@ -30,7 +31,6 @@ require (
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.29.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
-	github.com/jackc/pgx/v5 v5.13.0 // indirect
 	github.com/jackc/puddle/v2 v2.2.3 // indirect
 	github.com/modelcontextprotocol/go-sdk v1.8.0 // indirect
 	github.com/riverqueue/river v0.51.2 // indirect

@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"runtime/debug"
 	"runtime/metrics"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -73,6 +75,7 @@ type worker struct {
 	maxHeap  atomic.Int64
 	modules  fs.FS
 	programs map[string]*Program
+	sources  sources
 	order    []string
 	sigs     map[string]*hostFunc // parsed signatures
 	session  *Session
@@ -390,16 +393,7 @@ func (w *worker) execute(ctx context.Context, m *runMsg, stdout func(string)) (r
 	case m.hash != "":
 		return res, nil, errProgram
 	default:
-		if m.check {
-			var in []string
-			for n := range inputs {
-				in = append(in, n)
-			}
-			if warnings, err = checkFirst(m.name, m.src, CheckOptions{Modules: w.modules, Host: host, Inputs: in, Vars: m.vars}); err != nil {
-				return res, nil, err
-			}
-		}
-		if p, err = Compile(m.name, m.src, CompileOptions{Modules: w.modules, Host: host, Count: m.count}); err != nil {
+		if p, warnings, err = w.sources.compile(m, w.modules, host, slices.Collect(maps.Keys(inputs))); err != nil {
 			return res, nil, err
 		}
 	}

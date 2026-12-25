@@ -1,6 +1,6 @@
 # Workflows für thinking-core in Python (Prototyp)
 
-Die Workflow-Engine von [thinking-core](https://github.com/mind-vm/thinking-core) führt damit Workflows aus, die in Python geschrieben sind. **Bisher nur in der Simulation:** Veröffentlichen, Starten und Diagramme gibt es dort noch allein für JavaScript.
+Die Workflow-Engine von [thinking-core](https://github.com/mind-vm/thinking-core) führt damit Workflows aus, die in Python geschrieben sind: prüfen, veröffentlichen, starten, simulieren und auf eine neue Version umziehen. **Noch nicht für Python:** Ablaufbild, Live-Stand und Vorschläge des Assistenten.
 
 ```python
 from workflow import AgentError, WorkflowTimeout, agent, all_of, approve, correlate, signal, stage, when
@@ -21,8 +21,11 @@ Das ganze Beispiel steht in [testdata/rechnungsfreigabe/workflow.py](testdata/re
 python, err := workflow.New(workflow.Config{Funcs: []thinkingcore.Func{
     {Name: "createInvoice", Signature: "def create_invoice(rechnung: dict) -> dict"},
 }})
-report, err := engine.Simulate(ctx, engine.Options{Languages: map[string]engine.Language{"python": python}, ...}, input)
+e, err := engine.New(engine.Options{Languages: map[string]engine.Language{"python": python}, ...})
+def, err := e.PutDefinition(ctx, tenant, engine.Definition{ID: "rechnung", Kind: engine.KindWorkflow, Language: "python", Code: code, ...})
 ```
+
+Alle Prozesse, die Workflows veröffentlichen, simulieren oder ausführen, brauchen dieselben `Languages`. Ein Worker ohne Python lässt die Instanzen für die anderen liegen.
 
 ## Wortschatz
 
@@ -48,7 +51,16 @@ Fristen sind Text (`"30d"`, `"12h"`, `"15m"`, `"10s"`, `"500ms"`) oder Milliseku
 
 - **Beispiel Rechnungsfreigabe:** Die acht Szenarien von thinking-core laufen unverändert. Die Berichte sind bis auf Positionen und den Programmtext gleich.
 - **Elf Szenarien der Engine**, unter anderem Freigabe, Fristen, `all_of`, `race`, Signale: ebenso.
-- **Geschwindigkeit** (`go test -bench .`, M1 Max): Ein Lauf bis zum nächsten Warten dauert etwa 4 ms, in JavaScript etwa 1 ms.
+- **Echte Engine mit Postgres:** Das Beispiel läuft über Freigabe und Zahlung, jeweils mit einem neuen Worker dazwischen. Rechnung und Mail gibt es genau einmal.
+- **Geschwindigkeit** (M1 Max): Ein Lauf bis zum nächsten Warten dauert in der Simulation rund 2,5 ms, in JavaScript rund 1 ms. Ein Worker merkt sich übersetzte Skripte. Mit 200 Workflows gleichzeitig auf der Engine war kein Unterschied messbar.
+
+Der Test mit der Engine braucht Postgres:
+
+```bash
+docker run -d --name gpy-workflow-pg -e POSTGRES_PASSWORD=postgres -p 55432:5432 postgres:17
+export WORKFLOW_TEST_DATABASE_URL='postgres://postgres:postgres@localhost:55432/postgres?sslmode=disable'
+go test . && go test -run xxx -bench .
+```
 
 ## Noch offen
 

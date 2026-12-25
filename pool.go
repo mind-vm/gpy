@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -125,6 +127,7 @@ type Job struct {
 // worker processes. It is safe for concurrent use.
 type Pool struct {
 	cfg     PoolConfig
+	sources sources // InProcess; workers have their own
 	modules fs.FS
 	zipped  []byte
 	command []string
@@ -509,17 +512,7 @@ func (p *Pool) compile(job *Job) (prog *Program, warnings []Diagnostic, err erro
 	if job.Program != nil {
 		return job.Program, nil, nil
 	}
-	if job.Check {
-		var names []string
-		for n := range job.Inputs {
-			names = append(names, n)
-		}
-		if warnings, err = checkFirst(job.Name, job.Source, CheckOptions{Modules: p.modules, Host: job.Host, Inputs: names, Vars: job.Vars}); err != nil {
-			return nil, nil, err
-		}
-	}
-	prog, err = Compile(job.Name, job.Source, CompileOptions{Modules: p.modules, Host: job.Host, Count: job.Count})
-	return prog, warnings, err
+	return p.sources.compile(&runMsg{name: job.Name, src: job.Source, check: job.Check, count: job.Count, vars: job.Vars}, p.modules, job.Host, slices.Collect(maps.Keys(job.Inputs)))
 }
 
 // finish updates the quota and the statistics.
