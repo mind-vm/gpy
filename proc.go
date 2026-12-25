@@ -409,7 +409,7 @@ func parseDone(body []byte, res *Result) (names []string, err error) {
 			err = wire.ErrData
 		}
 	}()
-	f, err := wire.Fields(body, 8, false)
+	f, err := wire.Fields(body, 9, false)
 	if err != nil {
 		return nil, wire.ErrData
 	}
@@ -421,6 +421,7 @@ func parseDone(body []byte, res *Result) (names []string, err error) {
 	}
 	res.Warnings = decodeDiagnostics(f[6])
 	vars := f[7].([]byte)
+	res.Counts = decodeCounts(f[8].([]byte))
 	res.Value, res.Output, res.Truncated = f[0], strings.ToValidUTF8(f[3].(string), "\uFFFD"), f[4].(bool)
 	if len(vars) > 0 {
 		res.Vars = vars

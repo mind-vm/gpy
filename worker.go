@@ -5,10 +5,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"runtime/debug"
 	"runtime/metrics"
@@ -203,6 +205,7 @@ type runMsg struct {
 	name    string
 	src     string
 	check   bool
+	count   bool
 	session bool
 	limits  Limits
 	inputs  any
@@ -218,7 +221,7 @@ type runMsg struct {
 func (m *runMsg) fields() []any {
 	l := m.limits
 	return []any{m.hash, m.program, m.name, m.src, m.check, m.session,
-		[]any{l.Memory, l.Steps, l.ExecTime, l.Timeout, l.Depth, l.Output, l.HostCalls, l.Exchange}, m.inputs, m.host, m.now, m.seed, m.sleep, m.stream, m.keep, m.vars}
+		[]any{l.Memory, l.Steps, l.ExecTime, l.Timeout, l.Depth, l.Output, l.HostCalls, l.Exchange}, m.inputs, m.host, m.now, m.seed, m.sleep, m.stream, m.keep, m.vars, m.count}
 }
 
 func parseRun(body []byte) (m *runMsg, err error) {
@@ -227,7 +230,7 @@ func parseRun(body []byte) (m *runMsg, err error) {
 			m, err = nil, wire.ErrData
 		}
 	}()
-	f, err := wire.Fields(body, 15, true)
+	f, err := wire.Fields(body, 16, true)
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +238,7 @@ func parseRun(body []byte) (m *runMsg, err error) {
 	m = &runMsg{hash: f[0].(string), program: f[1].([]byte), name: f[2].(string), src: f[3].(string), check: f[4].(bool), session: f[5].(bool),
 		limits: Limits{Memory: l[0].(int64), Steps: l[1].(int64), ExecTime: l[2].(time.Duration), Timeout: l[3].(time.Duration),
 			Depth: int(l[4].(int64)), Output: int(l[5].(int64)), HostCalls: int(l[6].(int64)), Exchange: l[7].(int64)},
-		inputs: f[7], host: f[8].([]any), now: f[9], seed: f[10], sleep: f[11].(bool), stream: f[12].(bool), keep: f[13].(bool), vars: f[14].([]byte)}
+		inputs: f[7], host: f[8].([]any), now: f[9], seed: f[10], sleep: f[11].(bool), stream: f[12].(bool), keep: f[13].(bool), vars: f[14].([]byte), count: f[15].(bool)}
 	return m, nil
 }
 
@@ -270,12 +273,33 @@ func (w *worker) job(j workerJob) error {
 	u := res.Usage
 	usage := []any{u.Steps, u.ExecTime, u.HostTime, u.CPUTime, u.PeakMemory, u.LiveMemory, u.Allocated, u.Traces, u.OutputBytes}
 	done := func(v any, err error) error {
-		return w.send(msgDone, v, encodeError(err), usage, out.String(), res.Truncated, names, encodeDiagnostics(res.Warnings), res.Vars)
+		return w.send(msgDone, v, encodeError(err), usage, out.String(), res.Truncated, names, encodeDiagnostics(res.Warnings), res.Vars, encodeCounts(res.Counts))
 	}
 	if e := done(res.Value, err); e != nil {
 		return done(nil, fmt.Errorf("result: %w", e))
 	}
 	return nil
+}
+
+// encodeCounts packs the counts. Unlike the result they are not limited by
+// Limits.Exchange, but by the size of the script.
+func encodeCounts(counts []int64) []byte {
+	out := []byte{}
+	for _, n := range counts {
+		out = binary.AppendUvarint(out, uint64(n))
+	}
+	return out
+}
+
+func decodeCounts(b []byte) (out []int64) {
+	for len(b) > 0 {
+		v, n := binary.Uvarint(b)
+		if n <= 0 || v > math.MaxInt64 {
+			panic(wire.ErrData)
+		}
+		out, b = append(out, int64(v)), b[n:]
+	}
+	return out
 }
 
 // errProgram means that the pool and the worker disagree about programs.
@@ -367,7 +391,7 @@ func (w *worker) execute(ctx context.Context, m *runMsg, stdout func(string)) (r
 				return res, nil, err
 			}
 		}
-		if p, err = Compile(m.name, m.src, CompileOptions{Modules: w.modules, Host: host}); err != nil {
+		if p, err = Compile(m.name, m.src, CompileOptions{Modules: w.modules, Host: host, Count: m.count}); err != nil {
 			return res, nil, err
 		}
 	}

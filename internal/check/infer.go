@@ -931,7 +931,7 @@ func yields(b []syntax.Stmt) bool {
 	visit = func(b []syntax.Stmt) {
 		for _, s := range b {
 			for _, x := range stmtExprs(s) {
-				walk(x, func(e syntax.Expr) bool {
+				syntax.WalkExpr(x, func(e syntax.Expr) bool {
 					if _, ok := e.(*syntax.Yield); ok {
 						found = true
 					}
@@ -1119,7 +1119,7 @@ func (c *checker) selfAttrs(k *class, body []syntax.Stmt) {
 				}
 			}
 			for _, x := range stmtExprs(s) {
-				walk(x, func(e syntax.Expr) bool {
+				syntax.WalkExpr(x, func(e syntax.Expr) bool {
 					if call, ok := e.(*syntax.Call); ok {
 						if n, ok := call.Fn.(*syntax.Name); ok && n.ID == "setattr" {
 							k.opaque = true

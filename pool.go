@@ -111,6 +111,7 @@ type Job struct {
 	Name    string
 	Source  string
 	Check   bool // check the source first; errors are returned as *CheckError
+	Count   bool // count for Result.Counts; for a Program it is in CompileOptions
 
 	// Observe is not supported in worker processes. There, Now is only
 	// read once: the script sees a clock that stands still.
@@ -450,7 +451,7 @@ func (p *Pool) Run(ctx context.Context, job Job) (*Result, error) {
 		}
 	} else {
 		m := newRunMsg(opt)
-		m.name, m.src, m.check = job.Name, job.Source, job.Check
+		m.name, m.src, m.check, m.count = job.Name, job.Source, job.Check, job.Count
 		if job.Program != nil {
 			m.program, m.hash = job.Program.encoded()
 		}
@@ -505,7 +506,7 @@ func (p *Pool) compile(job *Job) (prog *Program, warnings []Diagnostic, err erro
 			return nil, nil, err
 		}
 	}
-	prog, err = Compile(job.Name, job.Source, CompileOptions{Modules: p.modules, Host: job.Host})
+	prog, err = Compile(job.Name, job.Source, CompileOptions{Modules: p.modules, Host: job.Host, Count: job.Count})
 	return prog, warnings, err
 }
 

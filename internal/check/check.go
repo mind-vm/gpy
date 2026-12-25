@@ -326,78 +326,13 @@ func stmtExprs(s syntax.Stmt) []syntax.Expr {
 
 // walrus binds names assigned with := inside an expression.
 func (c *checker) walrus(s *scope, x syntax.Expr) {
-	walk(x, func(e syntax.Expr) bool {
+	syntax.WalkExpr(x, func(e syntax.Expr) bool {
 		if n, ok := e.(*syntax.NamedExpr); ok {
 			c.bind(s, n.Target.ID, n.Pos, "var")
 		}
 		_, lam := e.(*syntax.Lambda)
 		return !lam
 	})
-}
-
-func walk(x syntax.Expr, f func(syntax.Expr) bool) {
-	if x == nil || !f(x) {
-		return
-	}
-	all := func(xs ...syntax.Expr) {
-		for _, e := range xs {
-			if e != nil {
-				walk(e, f)
-			}
-		}
-	}
-	switch x := x.(type) {
-	case *syntax.JoinedStr:
-		all(x.Parts...)
-	case *syntax.FormattedValue:
-		all(x.X, x.Spec)
-	case *syntax.BinOp:
-		all(x.L, x.R)
-	case *syntax.UnaryOp:
-		all(x.X)
-	case *syntax.BoolOp:
-		all(x.Vals...)
-	case *syntax.Compare:
-		all(x.L)
-		all(x.Rest...)
-	case *syntax.Call:
-		all(x.Fn)
-		all(x.Args...)
-		for _, k := range x.Kw {
-			all(k.Val)
-		}
-	case *syntax.Attribute:
-		all(x.X)
-	case *syntax.Subscript:
-		all(x.X, x.Idx)
-	case *syntax.Slice:
-		all(x.Lo, x.Hi, x.Step)
-	case *syntax.List:
-		all(x.Elts...)
-	case *syntax.Tuple:
-		all(x.Elts...)
-	case *syntax.Set:
-		all(x.Elts...)
-	case *syntax.Dict:
-		all(x.Keys...)
-		all(x.Vals...)
-	case *syntax.Comp:
-		all(x.Elt, x.Val)
-		for _, g := range x.Gens {
-			all(g.Iter)
-			all(g.Ifs...)
-		}
-	case *syntax.IfExp:
-		all(x.Cond, x.Then, x.Else)
-	case *syntax.NamedExpr:
-		all(x.Val)
-	case *syntax.Starred:
-		all(x.X)
-	case *syntax.Yield:
-		all(x.X)
-	case *syntax.Lambda:
-		all(x.Body)
-	}
 }
 
 // finish checks deferred function bodies and unused names.
