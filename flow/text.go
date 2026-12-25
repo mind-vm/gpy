@@ -18,6 +18,7 @@ type Words struct {
 	While                   string
 	Yes, No, Next, Done     string // the ways out of a branch and of a loop
 	Forever                 string
+	Set                     string // "due is set", for a condition that is only a value
 	Try, OK, Error          string
 	For, If                 string // "x for x in rows if x > 1"
 	Else                    string
@@ -27,9 +28,9 @@ type Words struct {
 // English and German are the words that come with the package.
 var (
 	English = Words{And: "and", Or: "or", Not: "not", In: "in", NotIn: "not in", None: "empty", True: "yes", False: "no", Quotes: [2]string{"“", "”"},
-		Each: "for each", While: "while", Forever: "again and again", For: "for", If: "if", Yes: "yes", No: "no", Next: "each", Done: "done", Try: "try", OK: "ok", Error: "error", Else: "otherwise", Return: "result", Raise: "stop with an error"}
+		Each: "for each", While: "while", Forever: "again and again", For: "for", If: "if", Yes: "yes", No: "no", Next: "each time", Set: "is set", Done: "done", Try: "try", OK: "ok", Error: "error", Else: "otherwise", Return: "result", Raise: "stop with an error"}
 	German = Words{And: "und", Or: "oder", Not: "nicht", In: "in", NotIn: "nicht in", None: "leer", True: "ja", False: "nein", Quotes: [2]string{"„", "“"},
-		Each: "für jedes", While: "solange", Forever: "immer wieder", For: "für", If: "wenn", Yes: "ja", No: "nein", Next: "je Element", Done: "fertig", Try: "versuchen", OK: "ohne Fehler", Error: "Fehler", Else: "sonst", Return: "Ergebnis", Raise: "Abbruch mit Fehler"}
+		Each: "für jedes", While: "solange", Forever: "immer wieder", For: "für", If: "wenn", Yes: "ja", No: "nein", Next: "je Durchlauf", Set: "ist gesetzt", Done: "fertig", Try: "versuchen", OK: "ohne Fehler", Error: "Fehler", Else: "sonst", Return: "Ergebnis", Raise: "Abbruch mit Fehler"}
 )
 
 // printer writes expressions as Python, or in plain words if words is set.
@@ -158,6 +159,18 @@ func (p printer) expr(x syntax.Expr, min int) string {
 	s, prec := p.print(x)
 	if prec < min {
 		return "(" + s + ")"
+	}
+	return s
+}
+
+// condition writes an expression of which only true or false matters.
+func (p printer) condition(x syntax.Expr) string {
+	s := p.expr(x, pNot)
+	switch x.(type) {
+	case *syntax.Name, *syntax.Subscript, *syntax.Attribute:
+		if p.words != nil {
+			s += " " + p.words.Set
+		}
 	}
 	return s
 }

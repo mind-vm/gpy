@@ -77,7 +77,7 @@ func TestDiagram(t *testing.T) {
 		want := `n1 step 1 [] rows = [{“id”: i, “open”: i % 2 = 0, “days”: i} for i in range(10)]
   out -> n4
 n4 filter 1 [late] 
-  r of rows: open; days > 3 (3 of 10)
+  r of rows: open is set; days > 3 (3 of 10)
   out -> n7
 n7 step 1 [] known = {4}
   out -> n8
@@ -89,7 +89,7 @@ n9 branch 3 [id in known]
   no -> n11 2
 n11 act 2 [Add a task] “Ask for {id}”, due: empty
   out -> n8 back
-n12 check 1 [late] 
+n12 check 1 [late is set] 
   out -> 
 `
 		if !count {
@@ -177,7 +177,7 @@ n3 step 1 [] a = 2
   out -> 
 n0 func 3 [f(x)] Doubles.
   out -> n2
-n2 branch 3 [x] 
+n2 branch 3 [x is set] 
   yes -> n3 2
   no -> n4 1
 n3 end 2 [result: x × 2] 
@@ -190,7 +190,7 @@ n7 end 0 [result: 1]
 		{"names", "team = 'a'\nrows = [{'team': 'a', 'n': 1}]\nx = [r for r in rows if r['team'] == team and r['n']]", `n0 step 1 [] team = “a”; rows = [{“team”: “a”, “n”: 1}]
   out -> n2
 n2 filter 1 [x] 
-  r of rows: r.team = team; n (1 of 1)
+  r of rows: r.team = team; n is set (1 of 1)
   out -> 
 `},
 		{"nested", "x = sum(b for a in [[1, 2], [3]] if len(a) > 1 for b in a if b > 1)", `n0 filter 1 [x] sum(b for a in [[1, 2], [3]] if len(a) > 1 for b in a if b > 1)

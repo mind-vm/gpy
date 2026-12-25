@@ -71,7 +71,7 @@ type Node struct {
 	ID    string // stable as long as the code before it stays the same
 	Kind  Kind
 	Title string   // what it sets, the condition, or Call.Label; may be empty
-	Text  []string // more about it, in plain words
+	Text  []string // more about it, in plain words; of a known call the arguments
 	Code  string   // the same in Python, without the statements inside it
 	Line  int
 	// Filters are the conditions in comprehensions of this step.
@@ -203,6 +203,15 @@ func (b *builder) printer(item string) printer {
 
 func (b *builder) plain(x syntax.Expr) string { return clip(b.printer(b.item).expr(x, pAny)) }
 
+// condition is plain for an expression of which only true or false matters.
+func (b *builder) condition(x syntax.Expr) string {
+	switch x.(type) {
+	case *syntax.Name, *syntax.Subscript, *syntax.Attribute:
+		return clip(b.printer(b.item).condition(x))
+	}
+	return b.plain(x)
+}
+
 func python(x syntax.Expr) string { return printer{}.expr(x, pAny) }
 
 func (b *builder) place(s syntax.Stmt) int { return b.at[s] }
@@ -270,7 +279,7 @@ func (b *builder) inspect(n *Node, x syntax.Expr) {
 						parts = and.Vals
 					}
 					for _, y := range parts {
-						f.Conditions = append(f.Conditions, clip(in.expr(y, pNot)))
+						f.Conditions = append(f.Conditions, clip(in.condition(y)))
 					}
 					code = append(code, printer{}.expr(c, pNot))
 				}
@@ -320,7 +329,7 @@ func (b *builder) stmt(s syntax.Stmt) {
 		}
 		b.class = old
 	case *syntax.If:
-		n := b.add(s, Branch, b.plain(s.Cond), "if "+python(s.Cond)+":")
+		n := b.add(s, Branch, b.condition(s.Cond), "if "+python(s.Cond)+":")
 		yes := b.first(s.Body)
 		out := b.inner(b.way(n, "yes", w.Yes, yes), s.Body)
 		b.open = append(out, b.inner(b.way(n, "no", w.No, n.place, yes), s.Else)...)
@@ -331,7 +340,7 @@ func (b *builder) stmt(s syntax.Stmt) {
 		b.repeat(n, s.Body, s.Else, true, nameOf(s.Target))
 	case *syntax.While:
 		k, ok := s.Cond.(*syntax.Const)
-		title, ends := w.While+" "+b.plain(s.Cond), !ok || k.Val != true
+		title, ends := w.While+" "+b.condition(s.Cond), !ok || k.Val != true
 		if !ends {
 			title = w.Forever
 		}
@@ -400,7 +409,7 @@ func (b *builder) stmt(s syntax.Stmt) {
 		b.join(b.loops[len(b.loops)-1].start, true)
 		b.dead = true
 	case *syntax.Assert:
-		n := b.add(s, Check, b.plain(s.Cond), "assert "+python(s.Cond))
+		n := b.add(s, Check, b.condition(s.Cond), "assert "+python(s.Cond))
 		if s.Msg != nil {
 			n.Text = []string{b.plain(s.Msg)}
 			n.Code += ", " + python(s.Msg)
@@ -565,7 +574,7 @@ func (b *builder) simple(s syntax.Stmt) {
 	case kind == Step:
 		n.Text = []string{clip(text)}
 	case target != "" && title == target:
-		n.Text = []string{b.plain(value)}
+		n.Text = []string{b.detail(value, b.plain(value))}
 	default:
 		n.Text = []string{b.detail(value, text)}
 	}
@@ -577,7 +586,7 @@ func (b *builder) detail(value syntax.Expr, text string) string {
 	if !ok {
 		return clip(text)
 	}
-	if k := b.opt.Calls[callName(c)].Kind; k != Act && k != Show {
+	if _, known := b.opt.Calls[callName(c)]; !known {
 		return clip(text)
 	}
 	if s := b.plain(&syntax.Call{Fn: &syntax.Name{}, Args: c.Args, Kw: c.Kw}); len(s) > 2 && strings.HasPrefix(s, "(") {
