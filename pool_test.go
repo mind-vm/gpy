@@ -887,3 +887,49 @@ func TestPoolTenantDefaults(t *testing.T) {
 		}
 	}
 }
+
+// A script that runs again is not compiled again, but what it was checked
+// against has to be the same.
+func TestPoolRemembersSources(t *testing.T) {
+	both(t, func(t *testing.T, iso gpy.Isolation) {
+		p := newPool(t, gpy.PoolConfig{Isolation: iso, MaxConcurrent: 1, Modules: fstest.MapFS{"lib.py": {Data: []byte("n = 0\ndef inc():\n    global n\n    n += 1\n    return n")}}})
+		host := func(sig string) *gpy.Host {
+			h := gpy.NewHost()
+			if err := h.Func(sig, func(x any) string { return fmt.Sprint(sig[:7], x) }); err != nil {
+				t.Fatal(err)
+			}
+			return h
+		}
+		// Long enough for its check to take most of the time.
+		src := "import lib\nunused = 0\ndef f():\n    a = 1\n    pass\n" + strings.Repeat("def g(x: int) -> int:\n    return [x, x + 1][0]\n", 3000) + "[lib.inc(), tool(n)]"
+		run := func(h *gpy.Host, inputs map[string]any) (*gpy.Result, time.Duration, error) {
+			start := time.Now()
+			res, err := p.Run(bg, gpy.Job{Name: "a.py", Source: src, Check: true, RunOptions: gpy.RunOptions{Host: h, Inputs: inputs}})
+			return res, time.Since(start), err
+		}
+		h, in := host("def tool(x: int) -> str"), map[string]any{"n": 5}
+		first, slow, err := run(h, in)
+		if err != nil || fmt.Sprint(first.Value) != "[1 def too5]" || len(first.Warnings) == 0 {
+			t.Fatalf("%v %v %d warnings", first.Value, err, len(first.Warnings))
+		}
+		fast := slow
+		for range 3 {
+			res, d, err := run(h, in)
+			if err != nil || fmt.Sprint(res.Value) != "[1 def too5]" || !reflect.DeepEqual(res.Warnings, first.Warnings) {
+				t.Fatalf("%v %v", res.Value, err)
+			}
+			fast = min(fast, d)
+		}
+		t.Logf("%v, then %v", slow, fast)
+		if fast > slow/3 {
+			t.Errorf("%v, then still %v", slow, fast)
+		}
+		var ce *gpy.CheckError
+		if _, _, err := run(host("def other(x: int) -> str"), in); !errors.As(err, &ce) {
+			t.Errorf("another function: %v", err)
+		}
+		if _, _, err := run(h, map[string]any{"m": 5}); !errors.As(err, &ce) {
+			t.Errorf("other inputs: %v", err)
+		}
+	})
+}
