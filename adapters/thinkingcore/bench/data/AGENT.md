@@ -11,8 +11,8 @@ Festgelegt am 24.12.2026, vor dem ersten Ergebnis.
 - **Kein Sprachvergleich:** 16 Paare sind dafür zu wenige. Runden, Tokens und fehlgeschlagene Skripte werden nur gezeigt.
 
 ```
-go test -modfile=/tmp/lang.mod -mod=mod -tags language ./bench/data    # ohne Modell, lang.mod siehe ../../README.md
-go run -modfile=/tmp/lang.mod -mod=mod -tags language ./bench/data -agent -models glm-5.3-flash -reps 1 -limit 300000 -out bench/data/agent.jsonl
+go test ./bench/data    # ohne Modell
+go run ./bench/data -agent -models glm-5.3-flash -reps 1 -limit 300000 -out bench/data/agent.jsonl
 ```
 
 ## Ergebnis (24.12.2026)

@@ -16,7 +16,7 @@ Festgelegt am 24.12.2026, vor dem ersten Ergebnis.
 - **Einschränkung:** Geldbeträge sind in Cent gefragt, damit JavaScript ohne Dezimalzahlen keinen Nachteil hat.
 
 ```
-go run -modfile=/tmp/lang.mod -mod=mod -tags language ./bench/data -agent -complex -models glm-5.3-flash,deepseek-v4.1-flash -reps 3 -parallel 4 -limit 500000 -out bench/data/complex.jsonl
+go run ./bench/data -agent -complex -models glm-5.3-flash,deepseek-v4.1-flash -reps 3 -parallel 4 -limit 500000 -out bench/data/complex.jsonl
 ```
 
 ## Ergebnis (24.12.2026)

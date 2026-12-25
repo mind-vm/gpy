@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mind-vm/goja"
 	"github.com/mind-vm/gpy"
 	"github.com/mind-vm/gpy/adapters/thinkingcore"
 	"github.com/mind-vm/thinking-core/ext"
@@ -222,6 +223,65 @@ finally:
 			t.Errorf("reads %s", got)
 		}
 	})
+}
+
+// What ends a script in JavaScript ends it in Python too, whatever it catches,
+// and the sandbox can be used again.
+func TestLimits(t *testing.T) {
+	for name, c := range map[string]struct {
+		js   string
+		want func(error) bool
+	}{
+		"memory": {`(function () { var a = []; for (;;) a.push("x" + a.length); })()`, func(err error) bool {
+			var stop *goja.InterruptedError
+			if !errors.As(err, &stop) {
+				return false
+			}
+			_, ok := stop.Value().(*goja.MemoryLimitError)
+			return ok
+		}},
+		"nested values": {`(function () { var a = []; for (var i = 0; i < 100000; i++) a = [a]; return JSON.stringify(a); })()`, func(err error) bool {
+			var deep *goja.StackOverflowError
+			return errors.As(err, &deep)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pool, err := gpy.NewPool(gpy.PoolConfig{Isolation: gpy.InProcess})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pool.Close(bg)
+			calls := 0
+			sb := sandbox.New(sandbox.Pack{Name: "js", Funcs: []sandbox.FuncSpec{
+				{Name: "js.eval", Class: sandbox.Compute, NoSimulation: "test", Handler: func(c sandbox.Call) (any, error) {
+					calls++
+					v, err := c.Runtime().RunString(c.String(0))
+					if err != nil {
+						return nil, err
+					}
+					return v.Export(), nil
+				}},
+			}})
+			if name == "memory" {
+				sb.SetMemoryLimit(4 << 20)
+			}
+			r, err := thinkingcore.New(sb, thinkingcore.Config{Pool: pool, Funcs: []thinkingcore.Func{{Name: "js.eval", Signature: "def eval(code: str)"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			src := fmt.Sprintf("import js\ntry:\n    js.eval(%q)\nexcept BaseException:\n    js.eval('1')\nfinally:\n    js.eval('2')\n", c.js)
+			if _, err = r.Run(bg, "a.py", src, thinkingcore.Options{}); !c.want(err) {
+				t.Errorf("got %T %v", err, err)
+			}
+			if calls != 1 {
+				t.Errorf("the script went on: %d calls", calls)
+			}
+			res, err := r.Run(bg, "b.py", "import js\njs.eval('1 + 1')", thinkingcore.Options{})
+			if err != nil || res.Value != int64(2) {
+				t.Errorf("afterwards: %v %v", res, err)
+			}
+		})
+	}
 }
 
 // Values keep their meaning on the way through JavaScript.

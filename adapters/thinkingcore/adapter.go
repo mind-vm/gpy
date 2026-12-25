@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dop251/goja"
+	"github.com/mind-vm/goja"
 	"github.com/mind-vm/gpy"
 	"github.com/mind-vm/thinking-core/sandbox"
 )
@@ -65,7 +65,7 @@ type Runner struct {
 type run struct {
 	exec   func()
 	cancel context.CancelFunc
-	halted error // the interrupt that stopped the sandbox
+	halted error // what stopped the sandbox, see halts
 }
 
 const entry = "__gpy"
@@ -207,13 +207,13 @@ func (r *Runner) function(fn goja.Value, n int) any {
 			vals[i] = rt.ToValue(v)
 		}
 		v, err := r.call(goja.Undefined(), fn, rt.NewArray(vals...))
-		var stop *goja.InterruptedError
-		if errors.As(err, &stop) {
-			// Suspended, timed out or canceled. JavaScript cannot catch that,
-			// so Python must not either: canceling its context ends it.
-			r.run.halted = stop
+		if halts(err) {
+			// Suspended, timed out, canceled, or over a limit of the sandbox.
+			// JavaScript cannot catch that, so Python must not either:
+			// canceling its context ends it.
+			r.run.halted = err
 			r.run.cancel()
-			return nil, stop
+			return nil, err
 		}
 		if err != nil {
 			return nil, gpy.Raise("RuntimeError", "%s", message(err))
@@ -223,6 +223,14 @@ func (r *Runner) function(fn goja.Value, n int) any {
 		}
 		return v.Export(), nil
 	})
+}
+
+// halts tells whether an error ends the sandbox: an interrupt, which is also
+// what the memory limit ends with, or too many nested calls.
+func halts(err error) bool {
+	var stop *goja.InterruptedError
+	var deep *goja.StackOverflowError
+	return errors.As(err, &stop) || errors.As(err, &deep)
 }
 
 // message is the text of a JavaScript exception without its stack.
