@@ -179,9 +179,9 @@ def workflow(input):
 		`M5 8 Freigabe 'boss' wird immer erteilt | [ok] = all_of([lambda: bool(1)])`,
 		`M6 9 Bedingung von 'nein' umgekehrt | if when("nein", condition=not (not ok)):`,
 		`M7 10 Aufruf von notify entfällt | None`,
-		`M8 11 Freigabe 'sales' wird immer erteilt | r = {"approved": True, "data": ({"a": 1}), "edited": [], "expired": False, "reason": ""}`,
+		`M8 11 Freigabe 'sales' wird immer erteilt | r = {"approved": True, "data": ({"a": 1}), "edited": [], "expired": False, "withdrawn": False, "reason": ""}`,
 		`M9 11 Änderung bei der Freigabe 'sales' geht verloren | r = {**review("sales", {"a": 1}, edit=["a"]), "data": ({"a": 1}), "edited": []}`,
-		`M10 12 Freigabe 'sales' wird immer erteilt | {"approved": True, "data": ({"to": "x"}), "edited": [], "expired": False, "reason": ""}`,
+		`M10 12 Freigabe 'sales' wird immer erteilt | {"approved": True, "data": ({"to": "x"}), "edited": [], "expired": False, "withdrawn": False, "reason": ""}`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

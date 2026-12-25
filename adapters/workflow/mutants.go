@@ -69,7 +69,7 @@ func (p *Python) Mutants(code string, effects []string) []mutant.Mutant {
 			case name == "review":
 				role, at := constText(arg(x, 0, "")), ends.Arg[arg(x, 1, "data")]
 				data := "(" + code[offset(at[0]):offset(at[1])] + ")"
-				edits = append(edits, mutant.Approve(role, start, end, `{"approved": True, "data": `+data+`, "edited": [], "expired": False, "reason": ""}`))
+				edits = append(edits, mutant.Approve(role, start, end, `{"approved": True, "data": `+data+`, "edited": [], "expired": False, "withdrawn": False, "reason": ""}`))
 				if opens(arg(x, 2, "edit")) {
 					// Going on with the own draft loses the correction, and nothing fails.
 					edits = append(edits, mutant.Unedit(role, start, end, "{**"+code[start:end]+`, "data": `+data+`, "edited": []}`))
