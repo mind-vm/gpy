@@ -18,6 +18,7 @@ import (
 	"math"
 	"math/big"
 	"reflect"
+	"regexp"
 	"strings"
 	"time"
 
@@ -39,6 +40,12 @@ type Func struct {
 	Signature string
 	// Doc describes the function to the model.
 	Doc string
+	// Options are the keys of the object the function takes as its last
+	// argument in JavaScript. The last parameters of Signature stand for them,
+	// in this order, and one that is None is left out. With
+	// "def read_file(path: str, offset: int | None = None) -> str" and the
+	// option "offset", read_file("a", offset=5) calls readFile("a", {offset: 5}).
+	Options []string
 }
 
 // Config configures a Runner.
@@ -60,6 +67,8 @@ type Runner struct {
 	host *gpy.Host
 	call goja.Callable // calls a function from JavaScript, see New
 	run  *run
+	// names turns the names in an error of a pack into the ones of Python.
+	names *strings.Replacer
 }
 
 type run struct {
@@ -99,6 +108,7 @@ func New(sb *sandbox.Sandbox, cfg Config) (*Runner, error) {
 		return nil, err
 	}
 
+	r.names = pythonNames(cfg.Funcs)
 	specs := map[string]sandbox.FuncSpec{}
 	for _, s := range sb.Specs() {
 		specs[s.Name] = s
@@ -132,7 +142,10 @@ func (r *Runner) bind(spec sandbox.FuncSpec, f Func) error {
 	if err != nil {
 		return err
 	}
-	goFn := r.function(fn, n)
+	if len(f.Options) > n {
+		return fmt.Errorf("thinkingcore: %s has %d options and only %d parameters", f.Name, len(f.Options), n)
+	}
+	goFn := r.function(fn, n, f.Options)
 	module, _ := splitName(f.Name)
 	if module == "" {
 		return r.host.Func(f.Signature, goFn)
@@ -209,9 +222,21 @@ func variadic(n int, f func(args []any) (any, error)) any {
 // function calls a gated function of the sandbox. It runs on the goroutine
 // that executes the sandbox, as goja requires: gpy calls host functions on
 // the goroutine that called Pool.Run.
-func (r *Runner) function(fn goja.Value, n int) any {
+func (r *Runner) function(fn goja.Value, n int, options []string) any {
 	return variadic(n, func(args []any) (any, error) {
 		rt := r.sb.Runtime()
+		if len(options) > 0 {
+			opts := map[string]any{}
+			for i, v := range args[n-len(options):] {
+				if v != nil {
+					opts[options[i]] = v
+				}
+			}
+			args = append([]any{}, args[:n-len(options)]...)
+			if len(opts) > 0 {
+				args = append(args, opts)
+			}
+		}
 		for len(args) > 0 && args[len(args)-1] == nil {
 			args = args[:len(args)-1] // left out in Python, missing in JavaScript
 		}
@@ -234,7 +259,7 @@ func (r *Runner) function(fn goja.Value, n int) any {
 		}
 		r.readClock()
 		if err != nil {
-			return nil, gpy.Raise("RuntimeError", "%s", message(err))
+			return nil, gpy.Raise("RuntimeError", "%s", r.translate(message(err)))
 		}
 		if goja.IsUndefined(v) || goja.IsNull(v) {
 			return nil, nil
@@ -271,6 +296,33 @@ func message(err error) string {
 		return ex.Value().String()
 	}
 	return err.Error()
+}
+
+// pythonNames maps the names of functions that are called differently in
+// Python, as they appear in errors: "readFile: no such file", "call readFile(".
+func pythonNames(funcs []Func) *strings.Replacer {
+	var pairs []string
+	for _, f := range funcs {
+		m := defName.FindStringSubmatch(f.Signature)
+		if m == nil || strings.Contains(f.Name, ".") || m[1] == f.Name {
+			continue
+		}
+		pairs = append(pairs, " "+f.Name+":", " "+m[1]+":", " "+f.Name+"(", " "+m[1]+"(")
+	}
+	return strings.NewReplacer(pairs...)
+}
+
+var defName = regexp.MustCompile(`^\s*def\s+(\w+)`)
+
+// translate puts Python's names into an error of a pack. Only before the first
+// quote or line break: what follows may be the text of a file, which the
+// model will search for as it reads it here.
+func (r *Runner) translate(msg string) string {
+	end := len(msg)
+	if i := strings.IndexAny(msg, "\"'`\n"); i >= 0 {
+		end = i
+	}
+	return r.names.Replace(" " + msg[:end])[1:] + msg[end:]
 }
 
 // toJS converts what gpy passes to host functions. JavaScript has only
@@ -400,9 +452,9 @@ func (r *Runner) Global(global, module, signature string) error {
 		return err
 	}
 	if module == "" {
-		return r.host.Func(signature, r.function(fn, n))
+		return r.host.Func(signature, r.function(fn, n, nil))
 	}
-	return r.host.ModuleFunc(module, signature, r.function(fn, n))
+	return r.host.ModuleFunc(module, signature, r.function(fn, n, nil))
 }
 
 // js calls a function of the sandbox itself, such as Date.now.
