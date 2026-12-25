@@ -9,7 +9,7 @@ replace (
 
 require (
 	github.com/mind-vm/goja v0.0.0-20261224232108-99caf2362b3c
-	github.com/mind-vm/gpy v0.0.0-20261224225432-08b72c103b65
+	github.com/mind-vm/gpy v0.1.1
 	github.com/mind-vm/gpy/adapters/thinkingcore v0.0.0-00010101000000-000000000000
 	github.com/mind-vm/thinking-core v0.16.2-0.20261225074901-619b2c5fa454
 	github.com/mind-vm/thinking-core/workflow v0.15.1-0.20261225074901-619b2c5fa454
