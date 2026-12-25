@@ -354,3 +354,67 @@ func BenchmarkEngine(b *testing.B) {
 		})
 	}
 }
+
+// stubborn never comes to an answer.
+type stubborn struct{ model }
+
+func (s stubborn) Stream(ctx context.Context, q llm.CompletionRequest, _ func(string)) (llm.CompletionResponse, error) {
+	return s.Complete(ctx, q)
+}
+func (stubborn) Complete(context.Context, llm.CompletionRequest) (llm.CompletionResponse, error) {
+	return llm.CompletionResponse{Content: "```javascript\nlog(1)\n```"}, nil
+}
+
+// An agent that uses up its turns is paused and does not fail. With a timeout
+// the workflow goes on.
+func TestEngineAgentOutOfTurns(t *testing.T) {
+	db := newDatabase(t)
+	ctx := context.Background()
+	e, err := engine.New(engine.Options{Pool: db, LLM: stubborn{}, Workers: 2, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Languages: map[string]engine.Language{"python": newPython(t, Config{})}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.StartWorker(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		if err := e.StopAndCancel(ctx); err != nil {
+			t.Error(err)
+		}
+	}()
+	tenant, _, err := e.CreateTenant(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.PutDefinition(ctx, tenant.ID, engine.Definition{ID: "a", Model: "m", SystemPrompt: "x", Limits: engine.Limits{MaxIterations: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.PutDefinition(ctx, tenant.ID, engine.Definition{ID: "w", Kind: engine.KindWorkflow, Language: "python", Agents: map[string]int{"a": 1}, Code: `from workflow import WorkflowTimeout, agent
+def workflow(input):
+    try:
+        return agent("a", "x", timeout="3s")
+    except WorkflowTimeout:
+        return "went on"
+`}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := e.Start(ctx, tenant.ID, engine.StartSpec{Definition: "w", Input: json.RawMessage(`null`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	paused := false
+	until(t, "the workflow to go on", func() bool {
+		if list, err := e.Agents(ctx, tenant.ID, engine.StatusPaused); err == nil && len(list) == 1 {
+			paused = true
+		}
+		if a, err = e.Get(ctx, tenant.ID, a.ID); err != nil {
+			t.Fatal(err)
+		}
+		return a.Status == engine.StatusCompleted || a.Status == engine.StatusFailed
+	})
+	if !paused || a.Output == nil || *a.Output != `"went on"` {
+		t.Errorf("paused %v, %s %v %s", paused, a.Status, a.Output, a.Failure)
+	}
+}

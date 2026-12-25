@@ -32,11 +32,12 @@ Alle Prozesse, die Workflows veröffentlichen, simulieren oder ausführen, brauc
 
 | Python | Bedeutung |
 |---|---|
-| `agent(name, input, budget_micros=None)` | startet einen Agenten und wartet auf sein Ergebnis, sonst `AgentError` |
+| `agent(name, input, budget_micros=None, timeout=None)` | startet einen Agenten und wartet auf sein Ergebnis, sonst `AgentError`. Ein Agent, dem die Runden ausgehen, wird nur pausiert: Ohne `timeout` wartet der Workflow, bis sich jemand kümmert, mit `timeout` kommt `WorkflowTimeout` |
 | `all_of([lambda: agent(...), ...], timeout=None)` | wartet auf alle, sonst `WorkflowTimeout` oder `AgentError` |
 | `race([...], timeout=None)` | wartet auf den ersten: `{"index": ..., "value": ...}` |
 | `approve(role, data=None, ttl=None)` | fragt eine Rolle, `False` bei Ablehnung oder Ablauf |
 | `review(role, data, edit=[...], confirm=[...], ttl=None)` | wie `approve`, aber die Person darf die Felder aus `edit` ändern. Ergebnis: `{"approved", "data", "edited", "expired", "withdrawn", "reason"}` |
+| `remind=`, `then=`, `postpone=` bei `approve` und `review` | erinnern (`"1d"`), nach Ablauf die nächste Rolle fragen (`{"role": "lead", "ttl": "1d"}` oder eine Liste), wie lange man parken darf (`"14d"`, `0` verbietet es) |
 | `signal(name, timeout=None)` | wartet auf ein Signal, `None` nach Ablauf |
 | `stage(name)`, `when(label, bedingung)` | benennt Abschnitt und Verzweigung für Bericht und Diagramm |
 | `correlate(key)`, `continue_as_new(input)`, `version()` | wie in JavaScript |
@@ -73,7 +74,7 @@ Einen ganzen Durchlauf zeigt das Beispiel [Kundenmail](testdata/kundenmail): Mai
 
 [tagespost](testdata/tagespost/workflow.py) liest neue Mails, lässt jede von einem Agenten zusammenfassen und schickt eine Übersicht. Es zeigt drei Dinge, die man dabei leicht falsch macht:
 
-- **Eine Mail scheitert:** `try` um jeden einzelnen Aufruf. In einem gemeinsamen `all_of` ginge die ganze Übersicht verloren.
+- **Eine Mail scheitert oder hängt:** `try` und `timeout` um jeden einzelnen Aufruf. In einem gemeinsamen `all_of` ginge die ganze Übersicht verloren.
 - **Mehr als 20 Mails:** Ein Lauf darf höchstens 20 Agenten starten. Der Rest geht mit `continue_as_new` in den nächsten Lauf.
 - **Empfänger:** Steht eine Zieladresse auch in einer fremden Mail, wartet die Engine vor dem Senden auf eine Freigabe. Für Post an sich selbst gibt es deshalb eine Funktion ohne Empfänger, den kennt nur die Anwendung.
 

@@ -16,7 +16,7 @@ _collecting = None
 
 
 class WorkflowTimeout(Exception):
-    """all_of or race did not end in time. Agents still running were killed."""
+    """agent, all_of or race did not end in time. Agents still running were killed."""
 
 
 class AgentError(Exception):
@@ -74,10 +74,35 @@ def continue_as_new(input=None) -> None:
     wf.continue_as_new(input)
 
 
-def approve(role: str, data=None, ttl=None) -> bool:
-    ms = _ms("approve: ttl", ttl)
+def _plan(what: str, remind, then, postpone):
+    """What to do about a question nobody answers. None if the script says
+    nothing: a question asked before there were plans has to match its record."""
+    if remind is None and then is None and postpone is None:
+        return None
+    plan = {}
+    if remind is not None:
+        plan["remind"] = _ms(f"{what}: remind", remind)
+    if postpone is not None:
+        # 0 forbids to postpone.
+        plan["postpone"] = 0 if postpone == 0 else _ms(f"{what}: postpone", postpone)
+    if then is not None:
+        steps = []
+        for step in then if isinstance(then, list) else [then]:
+            if not isinstance(step, dict):
+                raise ValueError(f'{what}: then says who is asked next and how long, as {{"role": "lead", "ttl": "1d"}}, got {step!r}')
+            step = dict(step)
+            for key in ("ttl", "remind"):
+                if step.get(key) is not None:
+                    step[key] = _ms(f"{what}: {key} in then", step[key])
+            steps.append(step)
+        plan["then"] = steps
+    return plan
+
+
+def approve(role: str, data=None, ttl=None, remind=None, then=None, postpone=None) -> bool:
+    ms, plan = _ms("approve: ttl", ttl), _plan("approve", remind, then, postpone)
     try:
-        return wf.approve(role, data, ms)
+        return wf.approve(role, data, ms, plan)
     except RuntimeError as e:
         # Anything else is a mistake and stays an error: a typo in a role must
         # not read as "no".
@@ -86,8 +111,8 @@ def approve(role: str, data=None, ttl=None) -> bool:
         raise
 
 
-def review(role: str, data: dict, edit=None, confirm=None, ttl=None) -> dict:
-    return wf.review(role, data, _ms("review: ttl", ttl), edit or [], confirm or [])
+def review(role: str, data: dict, edit=None, confirm=None, ttl=None, remind=None, then=None, postpone=None) -> dict:
+    return wf.review(role, data, _ms("review: ttl", ttl), edit or [], confirm or [], _plan("review", remind, then, postpone))
 
 
 def signal(name: str, timeout=None):
@@ -103,14 +128,20 @@ def _value(name: str, result: dict):
     raise AgentError(f'agent("{name}") {how}{why}')
 
 
-def agent(name: str, input=None, budget_micros=None):
+def agent(name: str, input=None, budget_micros=None, timeout=None):
+    ms = _ms("agent: timeout", timeout)
+    if ms is not None and _collecting is not None:
+        raise ValueError("agent: in all_of and race the timeout belongs to the group, as all_of([...], timeout=...)")
     options = None if budget_micros is None else {"budgetMicros": budget_micros}
     id = wf.spawn(name, input, options, _stage)
     if _collecting is not None:
         pending = _Pending(id, name)
         _collecting.append(pending)
         return pending
-    return _value(name, wf.wait("all", [id], _stage)["results"][0])
+    answer = wf.wait("all", [id], _stage, ms)
+    if answer.get("timedOut"):
+        raise WorkflowTimeout(f'agent("{name}") timed out after {ms}ms and was killed')
+    return _value(name, answer["results"][0])
 
 
 def _parallel(kind: str, branches, timeout):

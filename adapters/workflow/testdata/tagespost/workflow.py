@@ -1,6 +1,6 @@
 """Liest neue Mails und schickt eine Übersicht: was zu tun ist, was nur zur
 Kenntnis ist und was nicht gelesen werden konnte."""
-from workflow import AgentError, WorkflowTimeout, agent, all_of, continue_as_new, stage, when
+from workflow import AgentError, WorkflowTimeout, agent, continue_as_new, stage, when
 
 BATCH = 20  # so viele Agenten darf ein Lauf starten
 
@@ -20,7 +20,7 @@ def workflow(input):
         # Einzeln und mit Frist: Eine Mail, die scheitert, hält die anderen
         # nicht auf. In einem all_of für alle ginge die ganze Übersicht verloren.
         try:
-            [r] = all_of([lambda mail=mail: agent("lesen", mail)], timeout="10m")
+            r = agent("lesen", mail, timeout="10m")
         except (AgentError, WorkflowTimeout):
             failed.append(mail["betreff"])
             continue

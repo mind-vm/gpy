@@ -6,11 +6,15 @@
 #
 # from workflow import agent, approve, review, signal, stage, when, all_of, race, correlate, continue_as_new, version, AgentError, WorkflowTimeout
 
-def agent(name: str, input=None, budget_micros=None): ...
-    # runs an agent and returns its answer; raises AgentError if it failed
-def approve(role: str, data=None, ttl=None) -> bool: ...
+def agent(name: str, input=None, budget_micros=None, timeout=None): ...
+    # runs an agent and returns its answer; raises AgentError if it failed and WorkflowTimeout when timeout is over
+    # Give a timeout if the workflow should go on without the answer: an agent that uses up its turns is paused and has
+    # not failed, so without one the workflow waits until a person looks after it.
+def approve(role: str, data=None, ttl=None, remind=None, then=None, postpone=None) -> bool: ...
     # asks a person with that role and shows them data; False for a no and when ttl is over
-def review(role: str, data: dict, edit=None, confirm=None, ttl=None) -> dict: ...
+    # remind="1d" reminds them once, before ttl. then={"role": "lead", "ttl": "1d"}, or a list of these, asks the next role
+    # when ttl is over. postpone="14d" is how long the person may put the question off, 0 forbids it.
+def review(role: str, data: dict, edit=None, confirm=None, ttl=None, remind=None, then=None, postpone=None) -> dict: ...
     # like approve, but the person may change the fields of data named in edit before saying yes, such as a draft
     # returns {"approved": bool, "data": dict, "edited": [names], "expired": bool, "withdrawn": bool, "reason": str}; go on with r["data"]
     # confirm names fields, such as the address of a mail, that a yes also confirms as the receiver

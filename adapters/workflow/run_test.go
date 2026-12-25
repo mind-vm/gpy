@@ -16,7 +16,8 @@ func runOne(t testing.TB, o engine.Options, language, code, rest string) scenari
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, err := engine.Simulate(context.Background(), o, engine.SimulationInput{Scenario: sc, Definition: engine.Definition{
+	rep, err := engine.Simulate(context.Background(), o, engine.SimulationInput{Scenario: sc, Agents: map[string]engine.Definition{
+		"a": {ID: "a", Kind: engine.KindAgent, Version: 1, Model: "m"}, "b": {ID: "b", Kind: engine.KindAgent, Version: 1, Model: "m"}}, Definition: engine.Definition{
 		ID: "w", Kind: engine.KindWorkflow, Language: language, Code: code, Agents: map[string]int{"a": 1, "b": 1}, Packs: []string{"createInvoice", "notify"}, AllowIrreversible: []string{"notify"}}})
 	if err != nil {
 		t.Fatal(err)

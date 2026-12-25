@@ -52,10 +52,10 @@ github.com/jackc/puddle/v2 v2.2.3 h1:f8HoREISb3l5eO9coPgK7U3hKLhWGokOFVcThl5jrao
 github.com/jackc/puddle/v2 v2.2.3/go.mod h1:vriiEXHvEE654aYKXXjOvZM39qJ0q+azkZFrfEOc3H4=
 github.com/mind-vm/goja v0.0.0-20261225082531-4cd37de490d8 h1:qnXN5fq+nlH0qwl0XBQvIaKZkqLyuXBSCTIeqg4m3rE=
 github.com/mind-vm/goja v0.0.0-20261225082531-4cd37de490d8/go.mod h1:i3kI9ry/fSgP4Wnu+j3lU/0SSlNHxVkMF96upERVd8Q=
-github.com/mind-vm/thinking-core v0.16.2-0.20261225135258-735be849245e h1:GqNtZDhsg/0fMgfIgV4IVJjWCTJqmwePGa9CY6Tp3Nw=
-github.com/mind-vm/thinking-core v0.16.2-0.20261225135258-735be849245e/go.mod h1:nLuIDhwjOpKB257sQdoHcfLn3il1n/x8MIzGltstZPg=
-github.com/mind-vm/thinking-core/workflow v0.15.1-0.20261225135258-735be849245e h1:f/vW9vKaeY3ZSxMj4ISNKEGfmOsq40+AT8NiO/WNPiE=
-github.com/mind-vm/thinking-core/workflow v0.15.1-0.20261225135258-735be849245e/go.mod h1:1qdvsJyTJb0Z1G4lEy7TyydfKWUqYsBDx3wKwC2cZTw=
+github.com/mind-vm/thinking-core v0.16.2-0.20261225135553-2047e6577042 h1:El4GsBU221QUxNIf4zCryPo6Hv3HfrmgcNravlCnVK4=
+github.com/mind-vm/thinking-core v0.16.2-0.20261225135553-2047e6577042/go.mod h1:nLuIDhwjOpKB257sQdoHcfLn3il1n/x8MIzGltstZPg=
+github.com/mind-vm/thinking-core/workflow v0.15.1-0.20261225135553-2047e6577042 h1:gqN+C4k/GDd3CymXfWGbi3/5w926GVa99QNRwmwUtwA=
+github.com/mind-vm/thinking-core/workflow v0.15.1-0.20261225135553-2047e6577042/go.mod h1:1qdvsJyTJb0Z1G4lEy7TyydfKWUqYsBDx3wKwC2cZTw=
 github.com/modelcontextprotocol/go-sdk v1.8.0 h1:KIvahhYqwtbeniWVPs3TcXEA7b8jEtwfBpOTAI+Urx4=
 github.com/modelcontextprotocol/go-sdk v1.8.0/go.mod h1:dL7u98E/zjJTGzEq+j30jQ8K2k1mb6LeAH4inEcSGts=
 github.com/oasdiff/yaml v0.1.1 h1:6nHx+pn9gBRM6YpBlFZFQGCCd1nuvqOBtTD3KKTgGxY=
