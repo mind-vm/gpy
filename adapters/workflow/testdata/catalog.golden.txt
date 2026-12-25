@@ -73,7 +73,7 @@ def version() -> int: ...
 # agent("frei", input) -> str
 
 # ---- Functions of the application: list the pack in the draft's packs ----
-# Call them in workflow() or in helper functions, not outside of functions.
+# They are built in: do not import them, unless it says so. Call them in workflow() or in helper functions.
 def create_complaint(kunde: str, beschreibung: str, bestellnummer: str | None = None) -> dict: ...
     # pack "createComplaint", write. Only the script says create_complaint: in packs, scenarios and the interface its name is "createComplaint"
     # Records a complaint and returns {"id": str}.

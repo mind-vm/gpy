@@ -41,6 +41,7 @@ func (p *Python) Signals(code string) ([]string, error) {
 type checker struct {
 	agents  map[string]bool // nil: not checked
 	signals []string
+	builtin map[string]bool // functions of the host without a module
 	err     error
 }
 
@@ -59,7 +60,12 @@ func (p *Python) check(code string, agents map[string]bool) ([]string, error) {
 		}
 		return nil, err
 	}
-	c := &checker{agents: agents, signals: []string{}}
+	c := &checker{agents: agents, signals: []string{}, builtin: map[string]bool{}}
+	for _, f := range p.cfg.Funcs {
+		if d := defName.FindStringSubmatch(f.Signature); d != nil && !strings.Contains(f.Name, ".") {
+			c.builtin[d[1]] = true
+		}
+	}
 	c.module(m)
 	c.outside(m, p.functions(m, assigned(m)))
 	if c.err != nil {
@@ -138,6 +144,8 @@ func (c *checker) stmt(s syntax.Stmt) {
 				} else {
 					c.bind(n.Name, s.Pos)
 				}
+			case !word && c.builtin[n.Name]:
+				c.reject(s.Pos, "%s is built in; use it without an import", n.Name)
 			case !word && !slices.Contains(errorNames, n.Name):
 				c.reject(s.Pos, "%s has no %s; it has: %s", module, n.Name, strings.Join(vocabularyNames(), ", "))
 			case n.As != "" && n.As != n.Name:

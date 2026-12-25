@@ -49,6 +49,7 @@ func TestCheck(t *testing.T) {
 		"import whole":     {"import workflow as w\ndef workflow(input): w.stage('a')", "import the names you need"},
 		"import as":        {"from workflow import agent as a\ndef workflow(input): a('x')", "import agent under its own name"},
 		"import private":   {"from workflow import _parallel\ndef workflow(input): pass", "workflow has no _parallel; it has: AgentError, WorkflowTimeout, agent"},
+		"import host":      {"from workflow import create_invoice\ndef workflow(input): pass", "line 1: create_invoice is built in; use it without an import"},
 		"import star":      {"from workflow import *\ndef workflow(input): pass", "workflow has no *"},
 		"approve variable": {body("r = 'x'\napprove(r)"), "the first argument of approve() must be a text"},
 		"if":               {body("if input: pass"), "line 3: write the condition of if as when("},
