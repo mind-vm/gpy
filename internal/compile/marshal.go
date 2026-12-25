@@ -13,7 +13,7 @@ import (
 )
 
 // FormatVersion changes whenever the bytecode changes incompatibly.
-const FormatVersion = 2
+const FormatVersion = 3
 
 var magic = []byte("gpyc")
 
@@ -95,6 +95,9 @@ func (w *writer) code(c *Code) {
 	for _, l := range c.Lines {
 		w.i(int64(l - prev))
 		prev = l
+	}
+	for _, l := range c.Cols {
+		w.i(int64(l))
 	}
 	w.u(uint64(len(c.Consts)))
 	for _, k := range c.Consts {
@@ -262,6 +265,10 @@ func (r *reader) code() *Code {
 	for i := range c.Lines {
 		prev += int32(r.i())
 		c.Lines[i] = prev
+	}
+	c.Cols = make([]int32, len(c.Ins))
+	for i := range c.Cols {
+		c.Cols[i] = int32(r.i())
 	}
 	c.Consts = make([]any, r.n())
 	for i := range c.Consts {

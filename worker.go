@@ -36,7 +36,7 @@ const (
 
 	msgHello  = 'H' // protocol version, whether system calls are filtered
 	msgOutput = 'O' // text
-	msgCall   = 'Q' // call number, name, args, kwargs
+	msgCall   = 'Q' // call number, name, args, kwargs, sites
 	msgDone   = 'D' // value, error, usage, output, truncated, names, warnings, variables
 )
 
@@ -426,7 +426,11 @@ func (w *worker) call(ctx context.Context, c *vm.HostCall) (any, error) {
 		w.answer = nil
 		w.stateMu.Unlock()
 	}()
-	if err := w.send(msgCall, id, c.Name, args, kw); err != nil {
+	sites := make([]any, 0, 3*len(c.Sites))
+	for _, s := range c.Sites {
+		sites = append(sites, clip(s.File, maxErrName), s.Line, s.Col)
+	}
+	if err := w.send(msgCall, id, c.Name, args, kw, sites); err != nil {
 		return nil, err
 	}
 	select {

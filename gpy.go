@@ -81,6 +81,7 @@ type (
 	TraceEntry = vm.TraceEntry
 	// HostCall records one call of a host function.
 	HostCall = vm.HostCall
+	Site     = vm.Site
 )
 
 // ErrVars is returned if RunOptions.Vars is damaged or was saved by an

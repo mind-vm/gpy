@@ -65,6 +65,7 @@ type compiler struct {
 	c        *Code
 	depth    int
 	line     int32
+	col      int32
 	barrier  int
 	blocks   []*block
 	constIx  map[any]int
@@ -192,7 +193,7 @@ func (c *compiler) fail(p syntax.Pos, msg string) {
 
 func (c *compiler) at(p syntax.Pos) {
 	if p.Line > 0 {
-		c.line = p.Line
+		c.line, c.col = p.Line, p.Col
 	}
 }
 
@@ -260,7 +261,7 @@ func (c *compiler) emit(op Op, a int) int {
 		}
 		if merged {
 			c.adjust(effect(op, a))
-			c.c.Lines[n-1] = c.line
+			c.c.Lines[n-1], c.c.Cols[n-1] = c.line, c.col
 			return n - 1
 		}
 	}
@@ -272,6 +273,7 @@ func (c *compiler) emit(op Op, a int) int {
 	}
 	c.c.Ins = append(c.c.Ins, uint32(op)|uint32(a)<<8)
 	c.c.Lines = append(c.c.Lines, c.line)
+	c.c.Cols = append(c.c.Cols, c.col)
 	c.adjust(effect(op, a))
 	return len(c.c.Ins) - 1
 }

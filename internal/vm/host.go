@@ -20,9 +20,33 @@ type HostCall struct {
 	Kwargs   map[string]any
 	Err      error
 	Duration time.Duration
+	// Sites are the places in the scripts from which the function was called:
+	// first the call itself, then the call of the function it is in, and so on,
+	// at most 16.
+	Sites []Site
 	// ArgsLeft is set in Result.HostCalls if the arguments were left out,
 	// because those of the calls before already used up Limits.Exchange.
 	ArgsLeft bool
+}
+
+// Site is the place of a call in a script. Line and Col count from 1, Col in
+// bytes; it is where the name of the called function starts.
+type Site struct {
+	File      string
+	Line, Col int
+}
+
+const maxSites = 16
+
+func (vm *VM) sites() []Site {
+	out := make([]Site, 0, 4)
+	for i := vm.depth - 1; i >= 0 && len(out) < maxSites; i-- {
+		f := vm.frames[i]
+		if at := f.ip - 1; f.code != nil && at >= 0 && at < len(f.code.Lines) {
+			out = append(out, Site{f.code.File, int(f.code.Lines[at]), int(f.code.Cols[at])})
+		}
+	}
+	return out
 }
 
 // HostFunc is implemented by the embedding application.
@@ -44,7 +68,7 @@ func Host(name string, fn HostFunc, done func(*HostCall)) Value {
 		if err := vm.checkpoint(); err != nil {
 			return None, err
 		}
-		c := &HostCall{ID: vm.hostCalls, Name: name}
+		c := &HostCall{ID: vm.hostCalls, Name: name, Sites: vm.sites()}
 		x := &exchange{vm: vm, left: vm.lim.Exchange}
 		for _, v := range a {
 			g, err := x.toGo(v)
