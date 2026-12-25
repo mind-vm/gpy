@@ -70,6 +70,10 @@ type Options struct {
 	Now     func() time.Time
 	Seed    *uint64
 	Sleep   bool
+	// Overdue is called from another goroutine if an operation goes on for
+	// Grace after ExecTime.
+	Overdue func()
+	Grace   time.Duration
 }
 
 // VM executes one program. It must not be used concurrently.
@@ -93,7 +97,11 @@ type VM struct {
 
 	lim       Limits
 	ctx       context.Context
-	stop      atomic.Bool
+	stop      atomic.Bool // the context has ended
+	alarm     atomic.Bool // look at the clock and at stop, see look
+	rang      atomic.Bool // the timer has to be set again
+	waiting   atomic.Bool // for a host function or in time.sleep
+	timer     *time.Timer
 	started   time.Time
 	hostTime  time.Duration
 	hostCalls int
@@ -245,20 +253,6 @@ func (vm *VM) Run(ctx context.Context, p *Program) (v Value, err error) {
 		set(n, v)
 	}
 	return vm.runModule(p.main, m)
-}
-
-// watch interrupts the VM when ctx ends, until the returned func is called.
-func (vm *VM) watch(ctx context.Context) func() {
-	if ctx.Done() == nil {
-		return func() {}
-	}
-	fired := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() { vm.stop.Store(true); close(fired) })
-	return func() {
-		if !stop() {
-			<-fired // must not hit a later feed
-		}
-	}
 }
 
 // Feed executes a program compiled against the globals of the previous
@@ -561,6 +555,7 @@ func (vm *VM) invoke(at, sp int, names []string) (bool, error) {
 			if err != nil {
 				return false, err
 			}
+			vm.look()
 			st[at] = v
 			return false, nil
 		case *Bound:
@@ -574,7 +569,9 @@ func (vm *VM) invoke(at, sp int, names []string) (bool, error) {
 			st[at], st[at+1] = fn.fn, fn.self
 			continue
 		case *Class:
-			return vm.construct(fn, at, first, sp, names)
+			called, err := vm.construct(fn, at, first, sp, names)
+			vm.look()
+			return called, err
 		case *StaticMethod:
 			st[at] = fn.fn
 			continue

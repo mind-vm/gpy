@@ -49,6 +49,7 @@ type varWriter struct {
 	ids   map[any]int // Object or string
 	open  map[int]bool
 	order []any
+	names map[Value][2]string // module and name of what modules contain
 }
 
 func putStr(b []byte, s string) []byte {
@@ -86,12 +87,13 @@ type VarsPart struct {
 
 // MergeVars combines variables of several scripts. A name in a later part
 // replaces the one before.
-func MergeVars(parts []VarsPart, exchange, memory int64) (b []byte, err error) {
-	vm := New(Options{Limits: Limits{Exchange: exchange, Memory: memory}})
+func MergeVars(parts []VarsPart, lim Limits) (b []byte, err error) {
+	vm := New(Options{Limits: lim})
 	defer vm.Close()
 	defer vm.guard(&err)
 	vm.prog = &Program{mods: map[string]*progModule{}}
 	vm.begin(context.Background())
+	defer vm.watch(context.Background())()
 	vars, gone := map[string]Value{}, map[string]string{}
 	all := vm.list(nil)
 	defer vm.pin(all)()
@@ -421,21 +423,27 @@ func (w *varWriter) imported(v Value) error {
 		w.b = putStr(append(w.b, 'B'), name)
 		return nil
 	}
-	mods := make([]string, 0, len(w.vm.modules))
-	for n := range w.vm.modules {
-		if w.vm.opt.Modules[n] != nil || HasModule(n) {
-			mods = append(mods, n)
-		}
-	}
-	sort.Strings(mods)
-	for _, mod := range mods {
-		m := w.vm.modules[mod]
-		for _, n := range moduleNames(m) {
-			if x, ok := m.get(n); ok && x == v {
-				w.b = putStr(putStr(append(w.b, 'A'), mod), n)
-				return nil
+	if w.names == nil {
+		w.names = map[Value][2]string{}
+		mods := make([]string, 0, len(w.vm.modules))
+		for n := range w.vm.modules {
+			if w.vm.opt.Modules[n] != nil || HasModule(n) {
+				mods = append(mods, n)
 			}
 		}
+		sort.Strings(mods)
+		for _, mod := range mods {
+			m := w.vm.modules[mod]
+			for _, n := range moduleNames(m) {
+				if x, ok := m.get(n); ok && w.names[x][0] == "" {
+					w.names[x] = [2]string{mod, n}
+				}
+			}
+		}
+	}
+	if n := w.names[v]; n[0] != "" {
+		w.b = putStr(putStr(append(w.b, 'A'), n[0]), n[1])
+		return nil
 	}
 	return errKeep(typeName(v))
 }

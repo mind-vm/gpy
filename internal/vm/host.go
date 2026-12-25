@@ -64,7 +64,9 @@ func Host(name string, fn HostFunc, done func(*HostCall)) Value {
 			c.Kwargs[n] = g
 		}
 		t := time.Now()
+		vm.waiting.Store(true)
 		r, err := callHost(vm.ctx, fn, c)
+		vm.waiting.Store(false)
 		c.Duration = time.Since(t)
 		c.Err = err
 		vm.hostTime += c.Duration
@@ -228,6 +230,11 @@ func (x *exchange) toGo(v Value) (any, error) {
 			}
 		}
 		return m, nil
+	case *Decimal:
+		if err := x.spend(o.c.BitLen() / 3); err != nil { // about its digits
+			return nil, err
+		}
+		return o.toGo(), nil
 	case goer:
 		return o.toGo(), nil
 	case *Instance:

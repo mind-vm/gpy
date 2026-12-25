@@ -338,6 +338,14 @@ func (vm *VM) parseTemplate(p *Pattern, t string) ([]tplPart, error) {
 	return out, nil
 }
 
+// grown checks the limits while a text is put together from many parts.
+func (vm *VM) grown(b *strings.Builder) error {
+	if err := vm.tick(); err != nil {
+		return err
+	}
+	return vm.reserve(int64(2 * b.Len()))
+}
+
 func (vm *VM) reSub(p *Pattern, repl Value, s *Str, count int) (Value, int, error) {
 	var tpl []tplPart
 	fn := vm.callable(repl)
@@ -370,6 +378,9 @@ func (vm *VM) reSub(p *Pattern, repl Value, s *Str, count int) (Value, int, erro
 			b.WriteString(r.s)
 		} else {
 			for _, t := range tpl {
+				if err := vm.grown(&b); err != nil {
+					return err
+				}
 				if t.g < 0 {
 					b.WriteString(t.lit)
 				} else if caps[2*t.g] >= 0 && caps[2*t.g+1] >= 0 {
@@ -622,6 +633,10 @@ func init() {
 		if err != nil {
 			return None, err
 		}
+		vm.work(len(s) / 16)
+		if err := vm.reserve(int64(2 * len(s))); err != nil {
+			return None, err
+		}
 		var b strings.Builder
 		for i := 0; i < len(s); i++ {
 			if strings.IndexByte("()[]{}?*+-|^$\\.&~# \t\n\r\v\f", s[i]) >= 0 {
@@ -721,6 +736,9 @@ func init() {
 			}
 			var b strings.Builder
 			for _, p := range parts {
+				if err := vm.grown(&b); err != nil {
+					return None, err
+				}
 				if p.g < 0 {
 					b.WriteString(p.lit)
 				} else {

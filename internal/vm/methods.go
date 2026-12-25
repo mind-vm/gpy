@@ -163,7 +163,14 @@ func strip(name string, l, r bool) strFn {
 		in := isSpace
 		if p[0].ref != nil && !p[0].isNone() {
 			in = func(r rune) bool { return strings.ContainsRune(cut, r) }
-			vm.work(len(cut) / 64 * len(s) / 64)
+			if len(cut) > 64 {
+				set := map[rune]bool{}
+				for _, r := range cut {
+					set[r] = true
+				}
+				in = func(r rune) bool { return set[r] }
+			}
+			vm.work((len(cut) + len(s)) / 16)
 		}
 		t := s
 		if l {
@@ -291,6 +298,9 @@ func (vm *VM) split(s string, a []Value, kw KW, right bool) (Value, error) {
 				_, n := utf8.DecodeRuneInString(t[i:])
 				parts = append(parts, t[i+n:])
 				t = strings.TrimRightFunc(t[:i], isSpace)
+				if err := vm.more(parts); err != nil {
+					return None, err
+				}
 			}
 			for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
 				parts[i], parts[j] = parts[j], parts[i]
@@ -310,6 +320,9 @@ func (vm *VM) split(s string, a []Value, kw KW, right bool) (Value, error) {
 			}
 			parts = append(parts, t[:i])
 			t = strings.TrimLeftFunc(t[i:], isSpace)
+			if err := vm.more(parts); err != nil {
+				return None, err
+			}
 		}
 		return vm.splitList(parts)
 	}
@@ -330,6 +343,9 @@ func (vm *VM) split(s string, a []Value, kw KW, right bool) (Value, error) {
 			}
 			parts = append(parts, t[i+len(sep.s):])
 			t = t[:i]
+			if err := vm.more(parts); err != nil {
+				return None, err
+			}
 		}
 		parts = append(parts, t)
 		for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
@@ -337,16 +353,31 @@ func (vm *VM) split(s string, a []Value, kw KW, right bool) (Value, error) {
 		}
 		return vm.splitList(parts)
 	}
+	n := strings.Count(s, sep.s)
+	if limit >= 0 {
+		n = min(n, limit)
+	}
+	if err := vm.reserve(int64(80 * (n + 1))); err != nil {
+		return None, err
+	}
 	if limit >= 0 {
 		return vm.splitList(strings.SplitN(s, sep.s, limit+1))
-	}
-	if err := vm.reserve(int64(80 * (strings.Count(s, sep.s) + 1))); err != nil {
-		return None, err
 	}
 	return vm.splitList(strings.Split(s, sep.s))
 }
 
-func splitLines(s string, keep bool) []string {
+// more checks the limits while a text is split into many parts.
+func (vm *VM) more(parts []string) error {
+	if len(parts)%1024 != 0 {
+		return nil
+	}
+	if err := vm.workCheck(64); err != nil {
+		return err
+	}
+	return vm.reserve(int64(96 * len(parts))) // the parts and the list of them
+}
+
+func (vm *VM) splitLines(s string, keep bool) ([]string, error) {
 	var out []string
 	st := 0
 	for i := 0; i < len(s); {
@@ -367,12 +398,15 @@ func splitLines(s string, keep bool) []string {
 		} else {
 			out = append(out, s[st:i])
 		}
+		if err := vm.more(out); err != nil {
+			return nil, err
+		}
 		st, i = e, e
 	}
 	if st < len(s) {
 		out = append(out, s[st:])
 	}
-	return out
+	return out, nil
 }
 
 func titleCase(s string) string {
@@ -639,7 +673,11 @@ func init() {
 			if p[0].ref != nil {
 				keep, _ = vm.truth(p[0])
 			}
-			return vm.splitList(splitLines(s, keep))
+			l, err := vm.splitLines(s, keep)
+			if err != nil {
+				return None, err
+			}
+			return vm.splitList(l)
 		},
 		"partition": func(vm *VM, s string, a []Value, kw KW) (Value, error) { return vm.partition(s, a, kw, false) },
 		"rpartition": func(vm *VM, s string, a []Value, kw KW) (Value, error) {
@@ -815,11 +853,17 @@ func init() {
 		if len(r[0]) != len(r[1]) {
 			return None, vm.raise(excValueError, "the first two maketrans arguments must have equal length")
 		}
-		for i, c := range r[0] {
-			d.set(vm, Int(int64(c)), Int(int64(r[1][i])))
-		}
-		for _, c := range r[2] {
-			d.set(vm, Int(int64(c)), None)
+		for i, c := range append(r[0], r[2]...) {
+			if err := vm.tick(); err != nil {
+				return None, err
+			}
+			to := None
+			if i < len(r[1]) {
+				to = Int(int64(r[1][i]))
+			}
+			if err := d.set(vm, Int(int64(c)), to); err != nil {
+				return None, err
+			}
 		}
 		return obj(d), nil
 	})}))

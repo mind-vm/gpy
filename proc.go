@@ -375,6 +375,8 @@ func (w *proc) exitError(lim vm.Limits) error {
 	switch w.cmd.ProcessState.ExitCode() {
 	case exitMemory:
 		return &LimitError{Kind: vm.LimitMemory, Limit: lim.Memory}
+	case exitOverdue:
+		return &LimitError{Kind: vm.LimitTime, Limit: int64(lim.ExecTime)}
 	case exitDeadline:
 		return &LimitError{Kind: vm.LimitCanceled, Cause: context.DeadlineExceeded}
 	}

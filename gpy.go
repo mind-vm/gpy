@@ -286,6 +286,9 @@ type RunOptions struct {
 	Observe func(func() MemoryUse)
 	// Sleep makes time.sleep wait. Otherwise it returns immediately.
 	Sleep bool
+
+	overdue func() // see vm.Options
+	grace   time.Duration
 }
 
 // MemoryUse is the memory use of a running script.
@@ -377,7 +380,7 @@ func (p *Program) Run(ctx context.Context, opt RunOptions) (*Result, error) {
 	defer cancel()
 	res := &Result{Vars: opt.Vars}
 	var out strings.Builder
-	o := vm.Options{Limits: opt.Limits.internal(), Stdout: opt.Stdout, Now: opt.Now, Seed: opt.Seed, Sleep: opt.Sleep, Vars: opt.Vars}
+	o := vm.Options{Limits: opt.Limits.internal(), Stdout: opt.Stdout, Now: opt.Now, Seed: opt.Seed, Sleep: opt.Sleep, Vars: opt.Vars, Overdue: opt.overdue, Grace: opt.grace}
 	if o.Stdout == nil {
 		o.Stdout = func(s string) { out.WriteString(s) }
 	}

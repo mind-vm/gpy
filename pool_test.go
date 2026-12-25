@@ -842,3 +842,48 @@ func TestPoolApplicationMemory(t *testing.T) {
 		}
 	})
 }
+
+// Without a configuration, one tenant must not get all of a pool. An
+// application without tenants has no such limit.
+func TestPoolTenantDefaults(t *testing.T) {
+	for tenant, want := range map[string]int{"a": 2, "": 4} {
+		p := newPool(t, gpy.PoolConfig{Isolation: gpy.InProcess, MaxConcurrent: 4})
+		var running, most atomic.Int64
+		h := gpy.NewHost()
+		if err := h.Func("def wait()", func() {
+			for n := running.Add(1); ; {
+				if m := most.Load(); n <= m || most.CompareAndSwap(m, n) {
+					break
+				}
+			}
+			time.Sleep(100 * time.Millisecond)
+			running.Add(-1)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				if _, err := p.Run(bg, gpy.Job{Tenant: tenant, Name: "a.py", Source: "wait()", RunOptions: gpy.RunOptions{Host: h}}); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		if got := int(most.Load()); got != want {
+			t.Errorf("tenant %q: %d at the same time, want %d", tenant, got, want)
+		}
+		sessions := 0
+		for range 5 {
+			ctx, cancel := context.WithTimeout(bg, 50*time.Millisecond)
+			if s, err := p.Session(ctx, tenant, gpy.SessionOptions{}); err == nil {
+				sessions++
+				defer s.Close()
+			}
+			cancel()
+		}
+		if sessions != want {
+			t.Errorf("tenant %q: %d sessions, want %d", tenant, sessions, want)
+		}
+	}
+}

@@ -43,6 +43,7 @@ const (
 	workerVersion = 4
 	exitMemory    = 86 // the worker's own memory watchdog
 	exitDeadline  = 87 // the run took much longer than allowed
+	exitOverdue   = 88 // a single operation did not end after ExecTime
 	maxProgram    = 64 << 20
 )
 
@@ -306,6 +307,11 @@ func decodeCounts(b []byte) (out []int64) {
 // errProgram means that the pool and the worker disagree about programs.
 var errProgram = errors.New("invalid program")
 
+// overdueGrace is how long a single operation may go on after the time was up.
+const overdueGrace = 2 * time.Second
+
+func exitOver() { os.Exit(exitOverdue) }
+
 func (w *worker) execute(ctx context.Context, m *runMsg, stdout func(string)) (res *Result, names []string, err error) {
 	defer func() {
 		if p := recover(); p != nil { // compiler or checker
@@ -356,7 +362,7 @@ func (w *worker) execute(ctx context.Context, m *runMsg, stdout func(string)) (r
 	}
 	if m.session {
 		if w.session == nil {
-			w.session = NewSession(SessionOptions{Limits: m.limits, Modules: w.modules, Host: host, Now: now, Seed: seed, Sleep: m.sleep})
+			w.session = NewSession(SessionOptions{Limits: m.limits, Modules: w.modules, Host: host, Now: now, Seed: seed, Sleep: m.sleep, overdue: exitOver, grace: overdueGrace})
 		}
 		res, err = w.session.Run(ctx, m.name, m.src, ScriptOptions{Inputs: inputs, Check: m.check, Stdout: stdout})
 		names = w.session.Names()
@@ -397,7 +403,7 @@ func (w *worker) execute(ctx context.Context, m *runMsg, stdout func(string)) (r
 			return res, nil, err
 		}
 	}
-	res, err = p.Run(ctx, RunOptions{Limits: m.limits, Inputs: inputs, Host: host, Stdout: stdout, Now: now, Seed: seed, Sleep: m.sleep, Keep: m.keep, Vars: m.vars})
+	res, err = p.Run(ctx, RunOptions{Limits: m.limits, Inputs: inputs, Host: host, Stdout: stdout, Now: now, Seed: seed, Sleep: m.sleep, Keep: m.keep, Vars: m.vars, overdue: exitOver, grace: overdueGrace})
 	res.Warnings = warnings
 	return res, nil, err
 }

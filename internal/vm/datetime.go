@@ -598,6 +598,9 @@ func (vm *VM) strftime(f string, t time.Time, tz *Zone, wall time.Time) (string,
 			b.WriteByte(f[i])
 			continue
 		}
+		if err := vm.grown(&b); err != nil {
+			return "", err
+		}
 		i++
 		pad := true
 		if f[i] == '-' && i+1 < len(f) {

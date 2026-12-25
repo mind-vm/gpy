@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -515,6 +516,114 @@ func BenchmarkSmallRun(b *testing.B) {
 	for b.Loop() {
 		if _, err := p.Run(context.Background(), gpy.RunOptions{}); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+// Single operations on large values take long but count few steps. The time
+// limit and a cancellation must end the script all the same.
+func TestLateOperations(t *testing.T) {
+	for name, src := range map[string]string{
+		"hash of set":   "f = frozenset(range(300_000))\nhash((f,) * 1_000_000)",
+		"hash of bytes": "b = b'a' * 30_000_000\nwhile True: hash(b)",
+		"maketrans":     "s = 'ab' * 1_000_000\nwhile True: str.maketrans(s, s)",
+		"escape":        "import re\ns = 'ab' * 5_000_000\nwhile True: re.escape(s)",
+		"format":        "s = 'ab' * 5_000_000\nwhile True: '%s' % s",
+		"bits":          "a = (1 << 1_000_000) - 1\nwhile True: a.bit_count()",
+		"float":         "from decimal import Decimal\na = Decimal('7' * 100_000)\nwhile True: float(a)",
+		"random":        "import random\nwhile True: random.getrandbits(1_000_000)",
+		"bases":         "class A: pass\ntype('C', tuple([type('B%d' % i, (A,), {}) for i in range(3000)]), {})",
+		"named tuple":   "from collections import namedtuple\nP = namedtuple('P', 'a b')\nx = 1\nfor i in range(40): x = P(x, x)\nrepr(x)",
+		"date":          "import datetime\nf'{datetime.datetime(2020, 1, 1):{\"%c\" * 1_000_000}}'",
+	} {
+		p, err := gpy.Compile("a.py", src, gpy.CompileOptions{})
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		for _, cancel := range []bool{false, true} {
+			opt := gpy.RunOptions{Limits: gpy.Limits{ExecTime: 200 * time.Millisecond, Steps: gpy.Unlimited, Memory: 256 << 20}}
+			if cancel {
+				opt.Limits.ExecTime, opt.Limits.Timeout = gpy.Unlimited, 200*time.Millisecond
+			}
+			start := time.Now()
+			_, err := p.Run(context.Background(), opt)
+			var le *gpy.LimitError
+			if !errors.As(err, &le) || le.Kind != "time" && le.Kind != "canceled" {
+				t.Errorf("%s: %v", name, err)
+			}
+			if d := time.Since(start); d > 2*time.Second*slower {
+				t.Errorf("%s ended after %v", name, d)
+			}
+		}
+	}
+}
+
+// A single call must not get far beyond the memory limit either.
+func TestMemoryInOneCall(t *testing.T) {
+	for name, src := range map[string]string{
+		"sub":        "import re\nre.sub('(a+)', '\\\\1' * 1_000_000, 'a' * 10_000_000)",
+		"expand":     "import re\nre.match('(a+)', 'a' * 10_000_000).expand('\\\\1' * 1_000_000)",
+		"splitlines": "('\\n' * 20_000_000).splitlines()",
+		"split":      "(' a' * 10_000_000).split()",
+		"product":    "import itertools\nitertools.product(*([range(1_000_000)] * 1000))",
+		"strftime":   "import datetime\ndatetime.datetime(2020, 1, 1).strftime('%Y%B' * 10_000_000)",
+	} {
+		p, err := gpy.Compile("a.py", src, gpy.CompileOptions{})
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		_, err = p.Run(context.Background(), gpy.RunOptions{Limits: gpy.Limits{ExecTime: 20 * time.Second * slower, Steps: gpy.Unlimited}})
+		var le *gpy.LimitError
+		if !errors.As(err, &le) || le.Kind != "memory" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestRandomLarge(t *testing.T) {
+	p, err := gpy.Compile("a.py", `
+import random
+from functools import cmp_to_key
+low = sum(random.randint(0, 10**20) < 5 * 10**19 for _ in range(1000))
+bits = [random.getrandbits(k) < 2**k for k in (1, 63, 64, 65, 128, 1000) for _ in range(50)]
+try:
+    sorted([1, 2], key=cmp_to_key(lambda a, b: None))
+except TypeError:
+    bits.append(True)
+[400 < low < 600, all(bits), len(bits)]
+`, gpy.CompileOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := p.Run(context.Background(), gpy.RunOptions{}); err != nil || fmt.Sprint(res.Value) != "[true true 301]" {
+		t.Errorf("%v %v", res.Value, err)
+	}
+}
+
+// The last resort of a worker: an operation that does not look at the time at
+// all. Waiting for the application is none.
+func TestOverdue(t *testing.T) {
+	h := gpy.NewHost()
+	if err := h.Func("def wait()", func() { time.Sleep(600 * time.Millisecond) }); err != nil {
+		t.Fatal(err)
+	}
+	for src, want := range map[string]bool{
+		"wait()":             false,
+		"while True: pass":   false,
+		"while True: wait()": false,
+		"print(1)":           true, // Stdout stands for such an operation
+	} {
+		p, err := gpy.Compile("a.py", src, gpy.CompileOptions{Host: h})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var called atomic.Bool
+		opt := gpy.RunOptions{Host: h, Limits: gpy.Limits{ExecTime: 50 * time.Millisecond, Timeout: 2 * time.Second},
+			Stdout: func(string) { time.Sleep(time.Second * slower) }}
+		opt.SetOverdue(200*time.Millisecond*slower, func() { called.Store(true) })
+		p.Run(context.Background(), opt)
+		if called.Load() != want {
+			t.Errorf("%s: %v", src, called.Load())
 		}
 	}
 }

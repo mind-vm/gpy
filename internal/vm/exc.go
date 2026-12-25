@@ -284,6 +284,7 @@ func excLine(o *Instance) string {
 func (vm *VM) Describe(e *PyError) (typ, msg string, tb []TraceEntry) {
 	typ = e.exc.cls.name
 	vm.stop.Store(false)
+	vm.alarm.Store(false)
 	vm.lim.Steps, vm.lim.ExecTime = 0, 0
 	vm.steps, vm.budget, vm.grant = 0, 0, 0
 	vm.lim.Steps = 1_000_000

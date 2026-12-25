@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"context"
 	"fmt"
 	"time"
 )
@@ -70,6 +71,10 @@ const slice = 1024 // instructions between two checks
 func (vm *VM) checkpoint() error {
 	vm.steps += vm.grant - vm.budget
 	vm.grant, vm.budget = 0, 0
+	if vm.alarm.Load() {
+		vm.alarm.Store(false)
+		vm.nextClock = vm.steps
+	}
 	if vm.stop.Load() {
 		return &LimitError{Kind: LimitCanceled, Cause: vm.ctx.Err()}
 	}
@@ -83,8 +88,14 @@ func (vm *VM) checkpoint() error {
 	}
 	if vm.steps >= vm.nextClock {
 		vm.nextClock = vm.steps + 16*slice
-		if vm.lim.ExecTime > 0 && time.Since(vm.started)-vm.hostTime > vm.lim.ExecTime {
-			return &LimitError{Kind: LimitTime, Limit: int64(vm.lim.ExecTime)}
+		if vm.lim.ExecTime > 0 {
+			left := vm.lim.ExecTime - (time.Since(vm.started) - vm.hostTime)
+			if left <= 0 {
+				return &LimitError{Kind: LimitTime, Limit: int64(vm.lim.ExecTime)}
+			}
+			if vm.timer != nil && vm.rang.CompareAndSwap(true, false) { // it did not know the time in host functions
+				vm.timer.Reset(left)
+			}
 		}
 	}
 	g := int64(slice)
@@ -93,6 +104,62 @@ func (vm *VM) checkpoint() error {
 	}
 	vm.grant, vm.budget = g, g
 	return nil
+}
+
+// The clock is read only now and then, as the steps between two readings are
+// usually short. After an operation that may have taken long without counting
+// as many steps, look asks whether the time is up or the run was canceled.
+func (vm *VM) look() {
+	if vm.alarm.Load() {
+		vm.force()
+	}
+}
+
+// watch interrupts the VM when ctx ends or the time is up, until the returned
+// func is called.
+func (vm *VM) watch(ctx context.Context) func() {
+	vm.alarm.Store(false)
+	vm.rang.Store(false)
+	var late *time.Timer
+	grace := vm.opt.Grace
+	if f := vm.opt.Overdue; f != nil && vm.lim.ExecTime > 0 {
+		late = time.AfterFunc(time.Hour, func() {
+			switch {
+			case vm.waiting.Load():
+				late.Reset(grace)
+			case vm.alarm.Load():
+				f()
+			}
+		})
+		late.Stop()
+	}
+	if vm.lim.ExecTime > 0 {
+		vm.timer = time.AfterFunc(vm.lim.ExecTime, func() {
+			vm.rang.Store(true)
+			vm.alarm.Store(true)
+			if late != nil {
+				late.Reset(grace)
+			}
+		})
+	}
+	fired := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		vm.stop.Store(true)
+		vm.alarm.Store(true)
+		close(fired)
+	})
+	return func() {
+		if !stop() {
+			<-fired // must not hit a later feed
+		}
+		if vm.timer != nil {
+			vm.timer.Stop()
+			vm.timer = nil
+		}
+		if late != nil {
+			late.Stop()
+		}
+	}
 }
 
 // force makes the next instruction run a checkpoint.
@@ -138,6 +205,9 @@ const maxNative = 400
 func (vm *VM) charge(n int64) {
 	vm.used += n
 	vm.total += n
+	if n > 4096 {
+		vm.look()
+	}
 	if vm.used > vm.trigger {
 		vm.force()
 	}
