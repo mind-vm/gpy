@@ -52,6 +52,14 @@ def version() -> int: ...
 # Helper functions are for calculating and for texts; they may use if freely. There is no async, open, os or package.
 # Standard modules such as datetime, decimal, re and json are there. Calculate money with decimal.Decimal(str(x)).
 # The script runs again from the top after every wait and gets the earlier answers again. Nothing happens twice.
+# Ask whether a list is empty with the list itself, when("nothing found", not found), not with len().
+#
+# If one of several items may fail without holding up the others, call the agent for each with a timeout of its own:
+#     try:
+#         [k] = all_of([lambda x=x: agent("read", x)], timeout="3m")
+#     except (AgentError, WorkflowTimeout):
+#         failed.append(x["subject"])
+#         continue
 #
 # Example:
 #
@@ -71,3 +79,24 @@ def version() -> int: ...
 #     if when("no reply", reply is None):
 #         return {"status": "open"}
 #     return {"status": "done", "reply": reply["text"]}
+#
+# Example with functions of the application. create_task and send_mail are made up: use those listed below.
+# What goes to somebody outside is reviewed first, and its receiver comes from a field of the input, never from a text.
+#
+# from workflow import agent, review, stage, when
+#
+# def workflow(mail):
+#     k = agent("read_request", {"text": mail["text"]})
+#     if when("not a request", not k["request"]):
+#         return {"result": "not a request"}
+#     stage("answer")
+#     create_task("sales", "Request from " + mail["from"])
+#     draft = {"to": mail["from"], "subject": "Your request", "text": k["answer"]}
+#     r = review("sales", draft, edit=["subject", "text"], confirm=["to"], ttl="2d")
+#     if when("not approved", not r["approved"]):
+#         return {"result": "not answered"}
+#     send_mail(r["data"]["to"], r["data"]["subject"], r["data"]["text"])
+#     return {"result": "answered"}
+#
+# The draft for it, with the script above as code. The script says send_mail, the lists say sendMail:
+# {"description": "Answers requests after a review", "code": code, "agents": ["read_request"], "packs": ["createTask", "sendMail"], "allow_irreversible": ["sendMail"]}
