@@ -36,6 +36,7 @@ Alle Prozesse, die Workflows veröffentlichen, simulieren oder ausführen, brauc
 | `all_of([lambda: agent(...), ...], timeout=None)` | wartet auf alle, sonst `WorkflowTimeout` oder `AgentError` |
 | `race([...], timeout=None)` | wartet auf den ersten: `{"index": ..., "value": ...}` |
 | `approve(role, data=None, ttl=None)` | fragt eine Rolle, `False` bei Ablehnung oder Ablauf |
+| `review(role, data, edit=[...], confirm=[...], ttl=None)` | wie `approve`, aber die Person darf die Felder aus `edit` ändern. Ergebnis: `{"approved", "data", "edited", "expired", "withdrawn", "reason"}` |
 | `signal(name, timeout=None)` | wartet auf ein Signal, `None` nach Ablauf |
 | `stage(name)`, `when(label, bedingung)` | benennt Abschnitt und Verzweigung für Bericht und Diagramm |
 | `correlate(key)`, `continue_as_new(input)`, `version()` | wie in JavaScript |
@@ -47,7 +48,7 @@ Fristen sind Text (`"30d"`, `"12h"`, `"15m"`, `"10s"`, `"500ms"`) oder Milliseku
 - **Dieselbe Engine:** Der Wortschatz ist eine kleine Bibliothek in Python (`workflow.py`) über den Funktionen `wf.*` der Engine. Regeln, Freigaben, Wiederholung und Szenarien sehen dieselben Aufrufe wie bei JavaScript.
 - **Warten:** Das Skript endet dort, wo es wartet, und läuft danach von vorn. Frühere Aufrufe werden aus dem Speicher beantwortet, Zufall und Uhr sind dieselben. `except` und `finally` bemerken davon nichts. Die Uhr geht nach dem Warten weiter.
 - **Prüfung vor dem Lauf:** Namen des Wortschatzes dürfen weder umbenannt noch überschrieben noch weitergegeben werden. Agenten, Signale, Abschnitte und Verzweigungen brauchen einen ausgeschriebenen Namen. Dazu kommt die Typprüfung von gpy.
-- **Ablaufbild:** Es entsteht aus dem Syntaxbaum (`diagram.go`), mit denselben Kästen, Kennungen und Ausgängen wie für JavaScript. gpy meldet bei jedem Aufruf Zeile und Spalte, daher weiß die Engine, an welchem Kasten ein Lauf steht.
+- **Ablaufbild:** Es entsteht aus dem Syntaxbaum (`diagram.go`), mit denselben Kästen, Kennungen und Ausgängen wie für JavaScript. gpy meldet bei jedem Aufruf Zeile und Spalte, daher weiß die Engine, an welchem Kasten ein Lauf steht. Neben der Beschriftung, die der Autor schreibt, steht in `data.condition`, was der Code wirklich vergleicht (`k.betrag > GRENZE (1000)`), und in `data.args`, womit er eine Funktion aufruft (`an: input.von`).
 
 ## Was das Ablaufbild verlangt
 
@@ -67,6 +68,14 @@ Mit `Authoring: &engine.Authoring{Packs: ..., Language: "python"}` schreibt der 
 Die Engine prüft den Vorschlag wie jeden anderen: Szenarien, Kriterien, Abdeckung und **Gegenproben**. Das sind Kopien mit einem absichtlichen Fehler: Bedingung umgekehrt, Grenze um eins verschoben, Freigabe immer erteilt, Wirkung nach außen weggelassen. Merkt kein Szenario den Fehler, ist der Vorschlag blockiert.
 
 Einen ganzen Durchlauf zeigt das Beispiel [Kundenmail](testdata/kundenmail): Mail einordnen, Reklamation erfassen, Antwort freigeben lassen, senden.
+
+## Beispiel: tägliche Übersicht
+
+[tagespost](testdata/tagespost/workflow.py) liest neue Mails, lässt jede von einem Agenten zusammenfassen und schickt eine Übersicht. Es zeigt drei Dinge, die man dabei leicht falsch macht:
+
+- **Eine Mail scheitert:** `try` um jeden einzelnen Aufruf. In einem gemeinsamen `all_of` ginge die ganze Übersicht verloren.
+- **Mehr als 20 Mails:** Ein Lauf darf höchstens 20 Agenten starten. Der Rest geht mit `continue_as_new` in den nächsten Lauf.
+- **Empfänger:** Steht eine Zieladresse auch in einer fremden Mail, wartet die Engine vor dem Senden auf eine Freigabe. Für Post an sich selbst gibt es deshalb eine Funktion ohne Empfänger, den kennt nur die Anwendung.
 
 ## Getestet
 

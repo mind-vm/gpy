@@ -17,7 +17,7 @@ import (
 // the text.
 var words = map[string]bool{
 	"agent": true, "signal": true, "stage": true, "when": true,
-	"approve": true, "all_of": false, "race": false, "correlate": false, "continue_as_new": false, "version": false,
+	"approve": true, "review": true, "all_of": false, "race": false, "correlate": false, "continue_as_new": false, "version": false,
 }
 
 // errorNames are the exceptions of the vocabulary; they may be used as values.
@@ -41,6 +41,7 @@ func (p *Python) Signals(code string) ([]string, error) {
 type checker struct {
 	agents  map[string]bool // nil: not checked
 	signals []string
+	builtin map[string]bool // functions of the host without a module
 	err     error
 }
 
@@ -59,7 +60,12 @@ func (p *Python) check(code string, agents map[string]bool) ([]string, error) {
 		}
 		return nil, err
 	}
-	c := &checker{agents: agents, signals: []string{}}
+	c := &checker{agents: agents, signals: []string{}, builtin: map[string]bool{}}
+	for _, f := range p.cfg.Funcs {
+		if d := defName.FindStringSubmatch(f.Signature); d != nil && !strings.Contains(f.Name, ".") {
+			c.builtin[d[1]] = true
+		}
+	}
 	c.module(m)
 	c.outside(m, p.functions(m, assigned(m)))
 	if c.err != nil {
@@ -138,6 +144,8 @@ func (c *checker) stmt(s syntax.Stmt) {
 				} else {
 					c.bind(n.Name, s.Pos)
 				}
+			case !word && c.builtin[n.Name]:
+				c.reject(s.Pos, "%s is built in; use it without an import", n.Name)
 			case !word && !slices.Contains(errorNames, n.Name):
 				c.reject(s.Pos, "%s has no %s; it has: %s", module, n.Name, strings.Join(vocabularyNames(), ", "))
 			case n.As != "" && n.As != n.Name:
@@ -168,31 +176,39 @@ func (c *checker) stmt(s syntax.Stmt) {
 }
 
 func (c *checker) pattern(p syntax.Pattern) {
+	bound(p, func(name string) { c.bind(name, p.Position()) })
+}
+
+// bound calls f for every name a pattern gives a value.
+func bound(p syntax.Pattern, f func(name string)) {
+	one := func(name string) {
+		if name != "" {
+			f(name)
+		}
+	}
+	all := func(ps []syntax.Pattern) {
+		for _, x := range ps {
+			bound(x, f)
+		}
+	}
 	switch p := p.(type) {
 	case *syntax.PatCapture:
-		c.bind(p.Name, p.Pos)
+		one(p.Name)
 	case *syntax.PatStar:
-		c.bind(p.Name, p.Pos)
+		one(p.Name)
 	case *syntax.PatAs:
-		c.bind(p.Name, p.Pos)
-		c.pattern(p.P)
+		one(p.Name)
+		bound(p.P, f)
 	case *syntax.PatSeq:
-		for _, x := range p.Elts {
-			c.pattern(x)
-		}
+		all(p.Elts)
 	case *syntax.PatOr:
-		for _, x := range p.Alts {
-			c.pattern(x)
-		}
+		all(p.Alts)
 	case *syntax.PatMap:
-		c.bind(p.Rest, p.Pos)
-		for _, x := range p.Vals {
-			c.pattern(x)
-		}
+		one(p.Rest)
+		all(p.Vals)
 	case *syntax.PatClass:
-		for _, x := range append(slices.Clone(p.Args), p.KwPat...) {
-			c.pattern(x)
-		}
+		all(p.Args)
+		all(p.KwPat)
 	}
 }
 
@@ -231,6 +247,9 @@ func (c *checker) expr(x syntax.Expr) {
 }
 
 func (c *checker) call(n *syntax.Name, call *syntax.Call) {
+	if n.ID == "review" && arg(call, 1, "data") == nil {
+		c.reject(n.Pos, `review() takes a role and the data the person reads: review("sales", {"subject": s, "body": b}, edit=["body"])`)
+	}
 	if !words[n.ID] {
 		return
 	}

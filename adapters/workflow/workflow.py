@@ -86,6 +86,10 @@ def approve(role: str, data=None, ttl=None) -> bool:
         raise
 
 
+def review(role: str, data: dict, edit=None, confirm=None, ttl=None) -> dict:
+    return wf.review(role, data, _ms("review: ttl", ttl), edit or [], confirm or [])
+
+
 def signal(name: str, timeout=None):
     answer = wf.signal(name, _ms("signal: timeout", timeout))
     return None if answer["timedOut"] else answer["payload"]

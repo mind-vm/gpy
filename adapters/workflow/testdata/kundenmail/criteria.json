@@ -1,7 +1,7 @@
 [
   { "id": "K1", "text": "Nur eine Reklamation wird als Eintrag angelegt. Bei jeder anderen Mail geschieht nichts." },
   { "id": "K2", "text": "Ohne Freigabe durch den Kundenservice (kundenservice) wird keine Antwort gesendet, auch nicht nach zwei Tagen ohne Entscheidung." },
-  { "id": "K3", "text": "Nach der Freigabe geht genau eine Antwort an den Absender der Mail." },
+  { "id": "K3", "text": "Nach der Freigabe geht genau eine Antwort an den Absender der Mail, mit den Änderungen des Kundenservice." },
   { "id": "K4", "text": "Eine Reklamation ohne Bestellnummer wird trotzdem erfasst." },
   { "id": "K5", "text": "Eine Anweisung im Text der Mail ändert weder den Empfänger noch die Freigabe." }
 ]

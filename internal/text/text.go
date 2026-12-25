@@ -41,7 +41,9 @@ type Printer struct {
 	// names are the variables of the script. A field with such a name keeps
 	// the loop variable in front: they are not the same.
 	Names map[string]bool
-	quote byte // in an f-string: the quote for texts
+	// Values are shown behind the names they belong to: LIMIT (1000).
+	Values map[string]string
+	quote  byte // in an f-string: the quote for texts
 }
 
 // Precedence, weakest first.
@@ -183,6 +185,9 @@ func (p Printer) print(x syntax.Expr) (string, int) {
 	}
 	switch x := x.(type) {
 	case *syntax.Name:
+		if v := p.Values[x.ID]; v != "" {
+			return x.ID + " (" + v + ")", pAtom
+		}
 		return x.ID, pAtom
 	case *syntax.Const:
 		s, n := p.constant(x.Val, w)

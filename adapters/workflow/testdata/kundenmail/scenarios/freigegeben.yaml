@@ -5,15 +5,15 @@ agents:
   einordnen: { returns: { art: reklamation, bestellnummer: "B-17", zusammenfassung: "Tasse zerbrochen" } }
   antwort: { returns: { text: "Das tut uns leid." } }
 answers:
-  approvals: { "approve:kundenservice": approve }
+  approvals: { "review:kundenservice": { decision: approve, edits: { antwort: "Das tut uns sehr leid." } } }
 criteria: [K1, K3]
 expect:
   status: completed
   stages: [einordnen, erfassen, antworten]
   output: { status: beantwortet, fall: F-0001 }
   approvals:
-    - { call: "approve:kundenservice", roles: [kundenservice] }
+    - { call: "review:kundenservice", roles: [kundenservice] }
   calls:
     - { call: createComplaint, count: 1 }
   effects:
-    - { call: sendMail, target: "ada@example.org", count: 1 }
+    - { call: sendMail, target: "ada@example.org", args: ["ada@example.org", "Re: Tasse kaputt", "Das tut uns sehr leid."], count: 1 }

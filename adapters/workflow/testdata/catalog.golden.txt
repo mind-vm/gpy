@@ -4,12 +4,18 @@
 # input and everything agents, signals and functions return is plain JSON too: dicts, read with k["name"].
 # A missing key raises KeyError; use k.get("name") for fields that may be missing.
 #
-# from workflow import agent, approve, signal, stage, when, all_of, race, correlate, continue_as_new, version, AgentError, WorkflowTimeout
+# from workflow import agent, approve, review, signal, stage, when, all_of, race, correlate, continue_as_new, version, AgentError, WorkflowTimeout
 
 def agent(name: str, input=None, budget_micros=None): ...
     # runs an agent and returns its answer; raises AgentError if it failed
 def approve(role: str, data=None, ttl=None) -> bool: ...
     # asks a person with that role and shows them data; False for a no and when ttl is over
+def review(role: str, data: dict, edit=None, confirm=None, ttl=None) -> dict: ...
+    # like approve, but the person may change the fields of data named in edit before saying yes, such as a draft
+    # returns {"approved": bool, "data": dict, "edited": [names], "expired": bool, "withdrawn": bool, "reason": str}; go on with r["data"]
+    # confirm names fields, such as the address of a mail, that a yes also confirms as the receiver
+    # r = review("sales", {"to": to, "body": draft}, edit=["body"], confirm=["to"], ttl="2d")
+    # if when("not approved", not r["approved"]): ...
 def signal(name: str, timeout=None): ...
     # waits for a message to this instance and returns its payload; None when timeout is over
 def stage(name: str) -> None: ...
@@ -33,9 +39,9 @@ def version() -> int: ...
 # The diagram people read is made from the code, so the check refuses code it cannot show:
 # - Every if, elif and match in workflow() is written with when: if when("over 10,000 EUR", k["amount"] > 10_000):
 # - stage("...") stands on its own line directly in workflow(), not inside if, for or try.
-# - agent, approve, signal, all_of and race are called in workflow() itself: not in helper functions, not in a
+# - agent, approve, review, signal, all_of and race are called in workflow() itself: not in helper functions, not in a
 #   comprehension, not after and/or, not in x if c else y. Give each its own line: k = agent("classify", {...})
-# - Names and labels of agent, approve, signal, stage and when are written out, never variables or f-strings.
+# - Names and labels of agent, approve, review, signal, stage and when are written out, never variables or f-strings.
 # - all_of and race take a list written out. For a branch per item: all_of([lambda x=x: agent("a", x) for x in items])
 # - The names above keep their meaning: do not rename, assign or pass them on.
 #
@@ -67,7 +73,7 @@ def version() -> int: ...
 # agent("frei", input) -> str
 
 # ---- Functions of the application: list the pack in the draft's packs ----
-# Call them in workflow() or in helper functions, not outside of functions.
+# They are built in: do not import them, unless it says so. Call them in workflow() or in helper functions.
 def create_complaint(kunde: str, beschreibung: str, bestellnummer: str | None = None) -> dict: ...
     # pack "createComplaint", write. Only the script says create_complaint: in packs, scenarios and the interface its name is "createComplaint"
     # Records a complaint and returns {"id": str}.

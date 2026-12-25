@@ -34,7 +34,7 @@ func (p *Python) Catalog(c engine.Catalog) string {
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString("\n# ---- Functions of the application: list the pack in the draft's packs ----\n# Call them in workflow() or in helper functions, not outside of functions.\n")
+	b.WriteString("\n# ---- Functions of the application: list the pack in the draft's packs ----\n# They are built in: do not import them, unless it says so. Call them in workflow() or in helper functions.\n")
 	if len(c.Packs)+len(c.Effects) == 0 {
 		b.WriteString("# (none)\n")
 	}

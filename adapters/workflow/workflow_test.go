@@ -54,12 +54,18 @@ func options(t testing.TB) cli.Options {
 			return []sandbox.Pack{{Name: "crm.lookup", Description: "reads a customer", Prompt: "declare namespace crm { function lookup(id: string): any }",
 				Funcs: []sandbox.FuncSpec{{Name: "crm.lookup", Class: sandbox.Read, Handler: func(sandbox.Call) (any, error) { return nil, nil }}}}}, nil
 		}}
+	caps["readInbox"] = agentloop.Capability{Name: "readInbox", Description: "reads a mail",
+		Build: func(agentloop.BuildContext) ([]sandbox.Pack, error) {
+			return []sandbox.Pack{{Name: "readInbox", Description: "reads a mail", Prompt: "declare function readInbox(): string;",
+				Funcs: []sandbox.FuncSpec{{Name: "readInbox", Class: sandbox.Read, Untrusted: true, Handler: func(sandbox.Call) (any, error) { return nil, nil }}}}}, nil
+		}}
 	effects["mailEffect"] = engine.Effect{Class: sandbox.Irreversible, Prompt: "declare function mailEffect(to: string): { status: string };",
 		Targets: func(a []any) []string { return []string{fmt.Sprint(a[0])} },
 		Deliver: func(context.Context, engine.Delivery) error { return nil }}
 	return cli.Options{Capabilities: caps, Effects: effects, Languages: map[string]engine.Language{"python": newPython(t, Config{Funcs: []thinkingcore.Func{
 		{Name: "createInvoice", Signature: "def create_invoice(rechnung: dict) -> dict"},
 		{Name: "notify", Signature: "def notify(to: str, betreff: str, text: str) -> None"},
+		{Name: "readInbox", Signature: "def read_inbox() -> str"},
 		{Name: "crm.lookup", Signature: "def lookup(id: str) -> dict"},
 		{Name: "mailEffect", Signature: "def mail_effect(to: str) -> dict"},
 	}})}}
@@ -216,7 +222,7 @@ func TestRechnungsfreigabe(t *testing.T) {
 func drawn(v any) any {
 	switch v := v.(type) {
 	case map[string]any:
-		for _, k := range []string{"src", "edits", "codeHash", "code_hash", "result", "ttl", "timeout"} {
+		for _, k := range []string{"src", "edits", "codeHash", "code_hash", "result", "ttl", "timeout", "condition", "args"} {
 			delete(v, k)
 		}
 		for k, x := range v {

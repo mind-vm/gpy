@@ -1,4 +1,4 @@
-from workflow import agent, approve, stage, when
+from workflow import agent, review, stage, when
 
 
 def workflow(input):
@@ -12,10 +12,10 @@ def workflow(input):
 
     stage("antworten")
     entwurf = agent("antwort", {"zusammenfassung": mail["zusammenfassung"], "fall": fall["id"]})
-    ok = approve("kundenservice", {"an": input["von"], "mail": input["text"], "antwort": entwurf["text"]}, ttl="2d")
-    if when("nicht freigegeben", not ok):
+    r = review("kundenservice", {"an": input["von"], "mail": input["text"], "antwort": entwurf["text"]}, edit=["antwort"], ttl="2d")
+    if when("nicht freigegeben", not r["approved"]):
         return {"status": "offen", "fall": fall["id"]}
 
     # Der Empfänger kommt aus dem Umschlag der Mail, nie aus ihrem Text.
-    send_mail(input["von"], f"Re: {input['betreff']}", entwurf["text"])
+    send_mail(input["von"], f"Re: {input['betreff']}", r["data"]["antwort"])
     return {"status": "beantwortet", "fall": fall["id"]}

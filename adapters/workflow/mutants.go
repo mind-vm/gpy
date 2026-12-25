@@ -66,6 +66,14 @@ func (p *Python) Mutants(code string, effects []string) []mutant.Mutant {
 				})
 			case name == "approve":
 				edits = append(edits, mutant.Approve(constText(arg(x, 0, "")), start, end, instead(x, "True", "bool(1)")))
+			case name == "review":
+				role, at := constText(arg(x, 0, "")), ends.Arg[arg(x, 1, "data")]
+				data := "(" + code[offset(at[0]):offset(at[1])] + ")"
+				edits = append(edits, mutant.Approve(role, start, end, `{"approved": True, "data": `+data+`, "edited": [], "expired": False, "withdrawn": False, "reason": ""}`))
+				if opens(arg(x, 2, "edit")) {
+					// Going on with the own draft loses the correction, and nothing fails.
+					edits = append(edits, mutant.Unedit(role, start, end, "{**"+code[start:end]+`, "data": `+data+`, "edited": []}`))
+				}
 			case isEffect[funcs[name]]:
 				edits = append(edits, mutant.Drop(funcs[name], start, end, instead(x, "None", "dict().get(0)")))
 			}
@@ -78,6 +86,15 @@ func (p *Python) Mutants(code string, effects []string) []mutant.Mutant {
 		}
 	})
 	return mutant.Apply(code, edits)
+}
+
+// opens tells whether a review lets a person change something.
+func opens(edit syntax.Expr) bool {
+	if l, ok := edit.(*syntax.List); ok {
+		return len(l.Elts) > 0
+	}
+	k, isConst := edit.(*syntax.Const)
+	return edit != nil && !(isConst && k.Val == nil)
 }
 
 // first is where an expression that is called begins: a method has the
