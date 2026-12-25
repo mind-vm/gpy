@@ -42,6 +42,7 @@ Das Skript läuft innerhalb einer Ausführung der thinking-core-Sandbox. Jeder A
 - **Anhalten:** Wartet ein Aufruf auf eine Freigabe, endet das Python-Skript sofort. `except` und `finally` laufen nicht mehr. Nach der Antwort startet dasselbe Skript neu, frühere Aufrufe kommen aus dem Replay-Cache. `Now` und `Seed` müssen dabei gleich bleiben.
 - **Prüfung vor dem Lauf:** Falsche Namen, Argumente und Typen meldet gpy, bevor ein Aufruf stattfindet.
 - **Signaturen von Hand:** Packs beschreiben sich in TypeScript. Für Python braucht jede Funktion eine Signatur, siehe `stores.go`.
+- **Benannte Parameter:** Nimmt eine Funktion in JavaScript zuletzt ein Objekt (`readFile(path, {offset})`), nennt `Func.Options` dessen Schlüssel. In Python heißt das `read_file(path, offset=5)`. Fehlermeldungen der Packs nennen dann den Python-Namen.
 - **Variablen:** Mit `Options.Keep` und `Options.Vars` behält das nächste Skript die Variablen des vorigen.
 - **Zahlen:** JavaScript kennt nur Kommazahlen. Ganzzahlen über 2^53 lehnt der Adapter ab, statt sie zu verfälschen.
 
