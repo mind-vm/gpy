@@ -66,6 +66,8 @@ type run struct {
 	exec   func()
 	cancel context.CancelFunc
 	halted error // what stopped the sandbox, see halts
+	turn   bool
+	now    time.Time
 }
 
 const entry = "__gpy"
@@ -165,6 +167,21 @@ var (
 	errType = reflect.TypeFor[error]()
 )
 
+// Declare adds a function to a host by its signature only. It cannot be
+// called; it is there for gpy.Check, which needs no sandbox.
+func Declare(h *gpy.Host, f Func) error {
+	n, err := paramCount(f.Signature)
+	if err != nil {
+		return err
+	}
+	fn := variadic(n, func([]any) (any, error) { return nil, errors.New("thinkingcore: only declared") })
+	module, _ := splitName(f.Name)
+	if module == "" {
+		return h.Func(f.Signature, fn)
+	}
+	return h.ModuleFunc(module, f.Signature, fn)
+}
+
 // variadic returns func(ctx, any, any, ...) (any, error) with n parameters.
 func variadic(n int, f func(args []any) (any, error)) any {
 	in := []reflect.Type{ctxType}
@@ -215,6 +232,7 @@ func (r *Runner) function(fn goja.Value, n int) any {
 			r.run.cancel()
 			return nil, err
 		}
+		r.readClock()
 		if err != nil {
 			return nil, gpy.Raise("RuntimeError", "%s", message(err))
 		}
@@ -223,6 +241,14 @@ func (r *Runner) function(fn goja.Value, n int) any {
 		}
 		return v.Export(), nil
 	})
+}
+
+// readClock takes over the clock of the sandbox, in a turn. It goes on while a
+// script waits for days, so it is read again after every call.
+func (r *Runner) readClock() {
+	if r.run.turn {
+		r.run.now = time.UnixMilli(r.js("Date", "now").ToInteger()).UTC()
+	}
 }
 
 // halts tells whether an error ends the sandbox: an interrupt, which is also
@@ -327,16 +353,16 @@ func (r *Runner) execute(ctx context.Context, name, src string, opt Options, tur
 	res := &gpy.Result{Vars: opt.Vars}
 	var err error
 	ran := false
-	r.run = &run{cancel: cancel}
+	r.run = &run{cancel: cancel, turn: turn, now: opt.Now}
 	defer func() { r.run = nil }()
 	r.run.exec = func() {
 		ran = true
+		r.readClock()
 		if turn {
-			opt.Now = time.UnixMilli(r.js("Date", "now").ToInteger()).UTC()
 			opt.Seed = uint64(r.js("Math", "random").ToFloat() * (1 << 53))
 		}
 		res, err = r.cfg.Pool.Run(pyCtx, gpy.Job{Tenant: r.cfg.Tenant, Name: name, Source: src, Check: true, RunOptions: gpy.RunOptions{
-			Limits: r.cfg.Limits, Inputs: opt.Inputs, Keep: opt.Keep, Vars: opt.Vars, Host: r.host, Seed: &opt.Seed, Now: func() time.Time { return opt.Now }}})
+			Limits: r.cfg.Limits, Inputs: opt.Inputs, Keep: opt.Keep, Vars: opt.Vars, Host: r.host, Seed: &opt.Seed, Now: func() time.Time { return r.run.now }}})
 		if r.run.halted != nil {
 			panic(r.run.halted) // continue to stop the sandbox
 		}
@@ -352,6 +378,31 @@ func (r *Runner) execute(ctx context.Context, name, src string, opt Options, tur
 		return res, logs, errors.New("thinkingcore: the sandbox did not run the script")
 	}
 	return res, logs, err
+}
+
+// RunTurn is Run for one turn of the agent loop: the sandbox decides the clock
+// and the seed, which it stores for a script that runs again, and what the
+// script prints is its log.
+func (r *Runner) RunTurn(ctx context.Context, name, src string, opt Options) (*gpy.Result, string, error) {
+	return r.execute(ctx, name, src, opt, true)
+}
+
+// Global offers a function that is bound in the sandbox but is not a function
+// of a pack, such as answer. It does not pass the gate, so the host must have
+// put it there for scripts to call. An empty module makes it a global function.
+func (r *Runner) Global(global, module, signature string) error {
+	fn := r.sb.Runtime().Get(global)
+	if _, ok := goja.AssertFunction(fn); !ok {
+		return fmt.Errorf("thinkingcore: the sandbox has no function %q", global)
+	}
+	n, err := paramCount(signature)
+	if err != nil {
+		return err
+	}
+	if module == "" {
+		return r.host.Func(signature, r.function(fn, n))
+	}
+	return r.host.ModuleFunc(module, signature, r.function(fn, n))
 }
 
 // js calls a function of the sandbox itself, such as Date.now.

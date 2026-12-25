@@ -212,6 +212,7 @@ GPY_CORPUS=/tmp/monty/crates/monty/test_cases go test -run Corpus -v .
 | `internal/vm` | VM, Limits, Speicher-Tracer, eingebaute Typen und Module |
 | `internal/check` | Lint und Typprüfung |
 | `adapters/thinkingcore` | Prototyp: Packs von thinking-core in Python (eigenes Go-Modul) |
+| `adapters/workflow` | Prototyp: Workflows von thinking-core in Python, bisher nur in der Simulation (eigenes Go-Modul) |
 
 ## Lizenz
 
