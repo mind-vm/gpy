@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/mind-vm/goja v0.0.0-20261225082531-4cd37de490d8
 	github.com/mind-vm/gpy v0.1.1
-	github.com/mind-vm/thinking-core v0.16.2-0.20261225111530-612d8bf88c72
+	github.com/mind-vm/thinking-core v0.16.2-0.20261225113139-ac83721c9c33
 )
 
 require (
