@@ -768,3 +768,36 @@ func BenchmarkPool(b *testing.B) {
 		}
 	})
 }
+
+// The clock of the application goes on while a host function runs, which may
+// have waited for days.
+func TestPoolClock(t *testing.T) {
+	both(t, func(t *testing.T, iso gpy.Isolation) {
+		p := newPool(t, gpy.PoolConfig{Isolation: iso})
+		now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+		h := gpy.NewHost()
+		if err := h.Func("def wait(fail: bool)", func(fail bool) error {
+			now = now.Add(24 * time.Hour)
+			if fail {
+				return errors.New("late")
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		res, err := p.Run(bg, gpy.Job{Name: "a.py", RunOptions: gpy.RunOptions{Host: h, Now: func() time.Time { return now }}, Source: `
+from datetime import datetime
+days = [datetime.now().day]
+wait(False)
+days.append(datetime.now().day)
+try:
+    wait(True)
+except RuntimeError:
+    days.append(datetime.now().day)
+days
+`})
+		if err != nil || fmt.Sprint(res.Value) != "[2 3 4]" {
+			t.Errorf("%v %v", res.Value, err)
+		}
+	})
+}

@@ -29,7 +29,7 @@ import (
 const (
 	msgInit   = 'I' // modules (zip)
 	msgRun    = 'R' // see runMsg
-	msgAnswer = 'A' // call number, value, error type, error text
+	msgAnswer = 'A' // call number, value, error type, error text, nil or the time
 	msgCancel = 'C'
 
 	msgHello  = 'H' // protocol version, whether system calls are filtered
@@ -75,6 +75,7 @@ type worker struct {
 	order    []string
 	sigs     map[string]*hostFunc // parsed signatures
 	session  *Session
+	now      time.Time // of the application, unless the script sees the system clock
 
 	// The state shared with the reading goroutine, which must never block:
 	// it is the one that notices the end of the application.
@@ -151,7 +152,7 @@ func (w *worker) read(in io.Reader) {
 				os.Exit(1)
 			}
 		case msgAnswer:
-			f, err := wire.Fields(body, 4, true)
+			f, err := wire.Fields(body, 5, true)
 			if err != nil {
 				os.Exit(1)
 			}
@@ -211,7 +212,7 @@ type runMsg struct {
 	inputs  any
 	host    []any // pairs of module name and signature
 	stream  bool  // send output at once instead of with the result
-	now     any   // nil or the frozen time
+	now     any   // nil or the time; every answer to a host call brings a new one
 	seed    any   // nil or int64
 	sleep   bool
 	keep    bool
@@ -345,7 +346,8 @@ func (w *worker) execute(ctx context.Context, m *runMsg, stdout func(string)) (r
 	}
 	var now func() time.Time
 	if t, ok := m.now.(time.Time); ok {
-		now = func() time.Time { return t }
+		w.now = t
+		now = func() time.Time { return w.now }
 	}
 	var seed *uint64
 	if n, ok := m.seed.(int64); ok {
@@ -429,6 +431,9 @@ func (w *worker) call(ctx context.Context, c *vm.HostCall) (any, error) {
 	}
 	select {
 	case f := <-ch:
+		if t, ok := f[4].(time.Time); ok {
+			w.now = t
+		}
 		typ, _ := f[2].(string)
 		msg, _ := f[3].(string)
 		switch typ {

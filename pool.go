@@ -114,7 +114,8 @@ type Job struct {
 	Count   bool // count for Result.Counts; for a Program it is in CompileOptions
 
 	// Observe is not supported in worker processes. There, Now is only
-	// read once: the script sees a clock that stands still.
+	// asked at the start and after every host function, by the goroutine that
+	// called Run: in between, the script sees a clock that stands still.
 	RunOptions
 }
 

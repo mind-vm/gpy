@@ -330,8 +330,12 @@ func (w *proc) run(ctx context.Context, m *runMsg, opt *RunOptions, res *Result)
 				}
 			}
 			// A failed send shows up as the end of the frames.
-			if e := w.send(msgAnswer, id, v, typ, msg); e != nil && w.alive() {
-				w.send(msgAnswer, id, nil, "TypeError", clip(e.Error(), 1024))
+			var now any
+			if opt.Now != nil {
+				now = opt.Now()
+			}
+			if e := w.send(msgAnswer, id, v, typ, msg, now); e != nil && w.alive() {
+				w.send(msgAnswer, id, nil, "TypeError", clip(e.Error(), 1024), now)
 			}
 		case msgDone:
 			names, err := parseDone(f.body, res)
