@@ -1,5 +1,3 @@
-//go:build language
-
 // The agent loop of thinking-core with Python. It needs a thinking-core that
 // has agentloop.Language, which no release has yet; see README.md.
 

@@ -28,19 +28,12 @@ loop := agentloop.New(agentloop.Config{
 })
 ```
 
-- **Noch nicht veröffentlicht:** `agentloop.Language` gibt es in thinking-core erst auf dem Branch `feat/language`, nicht in v0.16.1.
+- **Version:** Der Adapter braucht den Hauptzweig von thinking-core ab PR #229. Eine veröffentlichte Version mit `agentloop.Language` gibt es noch nicht.
 - **Variablen bleiben erhalten**, auch nach einem Neustart, denn sie liegen im `state` der Sitzung. Die Schlüssel von `InitialState` werden zu Variablen. Das Modell sieht vor jedem Skript Namen und Typen.
 - **Nach einer Python-Ausnahme** bleibt, was das Skript bis dahin gesetzt hat. Nach einem Limit oder Prüffehler gilt der alte Stand.
+- **Grenzen der Sandbox** (Speicher, Zeit, zu tiefe Verschachtelung) beenden auch das Python-Skript, `except` und `finally` halten es nicht auf. Sie zählen nur Werte auf der JavaScript-Seite. Für Python gelten `Config.Limits`.
 - **`answer(...)`** beendet den Lauf. Freigaben, Wiederholung, Uhr und Zufall kommen wie bei JavaScript aus thinking-core.
 - **Nicht dabei:** `UserOutput`, `ReplyAdapter` und `blocks`. `AnswerCheck` bekommt den `state` als Binärblock, aber die Antwort im Klartext.
-
-Der Test der Schleife braucht einen Checkout mit dem Branch:
-
-```
-cp go.mod /tmp/lang.mod && cp go.sum /tmp/lang.sum
-go mod edit -replace github.com/mind-vm/gpy=$(cd ../.. && pwd) -replace github.com/mind-vm/thinking-core=/pfad/zu/thinking-core /tmp/lang.mod
-go test -modfile=/tmp/lang.mod -mod=mod -tags language .
-```
 
 ## So funktioniert es
 
