@@ -41,6 +41,7 @@ const (
 var builtin = []thinkingcore.Func{
 	{Name: "wf.stage", Signature: "def stage(name: object) -> None"},
 	{Name: "wf.approve", Signature: "def approve(role: object, data: object = None, ttl: object = None) -> bool"},
+	{Name: "wf.review", Signature: "def review(role: object, data: object, ttl: object, edit: object, confirm: object) -> dict"},
 	{Name: "wf.spawn", Signature: "def spawn(name: object, input: object = None, options: object = None, stage: object = None) -> str"},
 	{Name: "wf.wait", Signature: "def wait(kind: str, ids: list, stage: object = None, timeout: object = None) -> dict"},
 	{Name: "wf.signal", Signature: "def signal(name: object, timeout: object = None) -> dict"},

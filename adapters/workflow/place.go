@@ -8,7 +8,7 @@ import (
 
 // waits are the calls a script waits in. A diagram shows each as a step, so
 // they must stand where a reader sees when and how often they run.
-var waits = map[string]bool{"agent": true, "approve": true, "all_of": true, "race": true, "signal": true}
+var waits = map[string]bool{"agent": true, "approve": true, "review": true, "all_of": true, "race": true, "signal": true}
 
 // where is the place of an expression.
 type where struct {

@@ -5,7 +5,7 @@ agents:
   einordnen: { returns: { art: reklamation, zusammenfassung: "Tasse zerbrochen" } }
   antwort: { returns: { text: "Das tut uns leid." } }
 answers:
-  approvals: { "approve:kundenservice": expire }
+  approvals: { "review:kundenservice": expire }
 criteria: [K2]
 expect:
   status: completed

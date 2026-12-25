@@ -148,7 +148,7 @@ func TestProposalCheck(t *testing.T) {
 func TestMutants(t *testing.T) {
 	p := newPython(t, Config{Funcs: []thinkingcore.Func{{Name: "crm.mail", Signature: "def mail(to: str) -> None"}, {Name: "notify", Signature: "def notify(to: str) -> None"}}})
 	code := `import crm
-from workflow import agent, all_of, approve, when
+from workflow import agent, all_of, approve, review, when
 def workflow(input):
     ü = "ü"; n = input["n"]
     if when("ü", (0 < n
@@ -157,6 +157,8 @@ def workflow(input):
     [ok] = all_of([lambda: approve("boss")])
     if when("nein", condition=not ok):
         notify("x")
+    r = review("sales", {"a": 1}, edit=["a"])
+    review("sales", confirm=["to"], data={"to": "x"})
 `
 	var got []string
 	lines := strings.Split(code, "\n")
@@ -177,6 +179,9 @@ def workflow(input):
 		`M5 8 Freigabe 'boss' wird immer erteilt | [ok] = all_of([lambda: bool(1)])`,
 		`M6 9 Bedingung von 'nein' umgekehrt | if when("nein", condition=not (not ok)):`,
 		`M7 10 Aufruf von notify entfällt | None`,
+		`M8 11 Freigabe 'sales' wird immer erteilt | r = {"approved": True, "data": ({"a": 1}), "edited": [], "expired": False, "reason": ""}`,
+		`M9 11 Änderung bei der Freigabe 'sales' geht verloren | r = {**review("sales", {"a": 1}, edit=["a"]), "data": ({"a": 1}), "edited": []}`,
+		`M10 12 Freigabe 'sales' wird immer erteilt | {"approved": True, "data": ({"to": "x"}), "edited": [], "expired": False, "reason": ""}`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -228,7 +233,7 @@ func mailOptions(t testing.TB) cli.Options {
 func TestMailExample(t *testing.T) {
 	dir := filepath.Join("testdata", "kundenmail")
 	pc := proposeCheck(t, mailOptions(t), dir, "kundenmail", filepath.Join(dir, "scenarios"), filepath.Join(dir, "criteria.json"))
-	if pc.Status != engine.CheckReady || len(pc.Scenarios) != 5 || len(pc.Mutants) != 4 {
+	if pc.Status != engine.CheckReady || len(pc.Scenarios) != 5 || len(pc.Mutants) != 5 {
 		t.Errorf("%s %q %+v", pc.Status, pc.Blockers, pc.Mutants)
 	}
 }
@@ -315,7 +320,7 @@ func TestPropose(t *testing.T) {
 	for k, v := range draft {
 		bad[k] = v
 	}
-	bad["code"] = strings.Replace(code, `if when("nicht freigegeben", not ok):`, "if not ok:", 1)
+	bad["code"] = strings.Replace(code, `if when("nicht freigegeben", not r["approved"]):`, `if not r["approved"]:`, 1)
 	if r := must(author.CheckWorkflow(ctx, id, bad)); r["ok"] != false || !strings.Contains(fmt.Sprint(r["problems"]), "write the condition of if as when(") {
 		t.Errorf("a branch without a label: %v", r)
 	}
@@ -332,12 +337,12 @@ func TestPropose(t *testing.T) {
 		return out
 	}
 	// Sends without asking: the scenarios notice.
-	bad["code"] = strings.Replace(code, `ok = approve(`, `ok = True; approve(`, 1)
+	bad["code"] = strings.Replace(code, `if when("nicht freigegeben", not r["approved"]):`, `if when("nicht freigegeben", False):`, 1)
 	if p := propose(bad); p.Status != engine.ProposalBlocked || !strings.Contains(fmt.Sprint(p.Check.Blockers), "scenario abgelehnt fails") {
 		t.Errorf("a draft that ignores the answer: %s %v", p.Status, p.Check)
 	}
 	p := propose(draft)
-	if p.Status != engine.ProposalReady || !p.Check.MutantsRun || len(p.Check.Mutants) != 4 {
+	if p.Status != engine.ProposalReady || !p.Check.MutantsRun || len(p.Check.Mutants) != 5 {
 		t.Fatalf("%s %+v", p.Status, p.Check)
 	}
 	r, err := e.Review(ctx, tenant.ID, boss, p.ID)

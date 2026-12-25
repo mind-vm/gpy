@@ -336,6 +336,10 @@ func (r *reader) test(x syntax.Expr) diagram.Test {
 		cond, t.Not = n.X, true
 	}
 	t.Var = text.NameOf(cond)
+	// The answer of review() is a dict, and its yes the entry "approved".
+	if s, ok := cond.(*syntax.Subscript); ok && constText(s.Idx) == "approved" && text.NameOf(s.X) != "" {
+		t.Var = text.NameOf(s.X) + ".approved"
+	}
 	return t
 }
 
@@ -359,7 +363,7 @@ func (r *reader) calls(x syntax.Expr) []diagram.Call {
 }
 
 var kinds = map[string]string{
-	"agent": diagram.CallAgent, "approve": diagram.CallApprove, "all_of": diagram.CallAll, "race": diagram.CallRace,
+	"agent": diagram.CallAgent, "approve": diagram.CallApprove, "review": diagram.CallReview, "all_of": diagram.CallAll, "race": diagram.CallRace,
 	"signal": diagram.CallSignal, "stage": diagram.CallStage, "continue_as_new": diagram.CallContinue,
 }
 
@@ -381,6 +385,8 @@ func (r *reader) call(x *syntax.Call) diagram.Call {
 		c.Name = constText(arg(x, 0, ""))
 	case diagram.CallApprove:
 		c.Name, c.Deadline = constText(arg(x, 0, "")), deadline(arg(x, 2, "ttl"))
+	case diagram.CallReview:
+		c.Name, c.Deadline = constText(arg(x, 0, "")), deadline(arg(x, 4, "ttl"))
 	case diagram.CallSignal:
 		c.Name, c.Deadline = constText(arg(x, 0, "")), deadline(arg(x, 1, "timeout"))
 	case diagram.CallContinue:

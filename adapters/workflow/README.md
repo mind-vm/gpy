@@ -36,6 +36,7 @@ Alle Prozesse, die Workflows veröffentlichen, simulieren oder ausführen, brauc
 | `all_of([lambda: agent(...), ...], timeout=None)` | wartet auf alle, sonst `WorkflowTimeout` oder `AgentError` |
 | `race([...], timeout=None)` | wartet auf den ersten: `{"index": ..., "value": ...}` |
 | `approve(role, data=None, ttl=None)` | fragt eine Rolle, `False` bei Ablehnung oder Ablauf |
+| `review(role, data, edit=[...], confirm=[...], ttl=None)` | wie `approve`, aber die Person darf die Felder aus `edit` ändern. Ergebnis: `{"approved", "data", "edited", "expired", "reason"}` |
 | `signal(name, timeout=None)` | wartet auf ein Signal, `None` nach Ablauf |
 | `stage(name)`, `when(label, bedingung)` | benennt Abschnitt und Verzweigung für Bericht und Diagramm |
 | `correlate(key)`, `continue_as_new(input)`, `version()` | wie in JavaScript |

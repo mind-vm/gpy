@@ -17,7 +17,7 @@ import (
 // the text.
 var words = map[string]bool{
 	"agent": true, "signal": true, "stage": true, "when": true,
-	"approve": true, "all_of": false, "race": false, "correlate": false, "continue_as_new": false, "version": false,
+	"approve": true, "review": true, "all_of": false, "race": false, "correlate": false, "continue_as_new": false, "version": false,
 }
 
 // errorNames are the exceptions of the vocabulary; they may be used as values.
@@ -231,6 +231,9 @@ func (c *checker) expr(x syntax.Expr) {
 }
 
 func (c *checker) call(n *syntax.Name, call *syntax.Call) {
+	if n.ID == "review" && arg(call, 1, "data") == nil {
+		c.reject(n.Pos, `review() takes a role and the data the person reads: review("sales", {"subject": s, "body": b}, edit=["body"])`)
+	}
 	if !words[n.ID] {
 		return
 	}

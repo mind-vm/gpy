@@ -77,6 +77,7 @@ func TestCheck(t *testing.T) {
 		"branch late":      {body("all_of([lambda: agent('greet', x) for x in input])"), "line 3: every branch would see the last x; write lambda x=x: ..."},
 		"branch bound":     {body("all_of([lambda x=x: agent('greet', x) for x in input])"), ""},
 		"host outside":     {"k = create_invoice({})\ndef workflow(input):\n    return k", "line 1: call create_invoice() in workflow()"},
+		"review":           {"from workflow import review\ndef workflow(input):\n    return review('a')", "line 3: review() takes a role and the data"},
 		"yield":            {body("yield 1"), "cannot use yield"},
 		"import hides":     {"from math import floor as agent\ndef workflow(input): pass", "agent belongs to the vocabulary"},
 		"answer":           {body("__answer('x')"), "names that start with __"},
