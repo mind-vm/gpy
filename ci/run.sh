@@ -8,7 +8,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-adapters="adapters/thinkingcore adapters/workflow"
+adapters="adapters/thinkingcore"
 
 # in_adapters COMMAND... runs a command in the module of every adapter.
 in_adapters() {

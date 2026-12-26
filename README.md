@@ -1,5 +1,7 @@
 # gpy
 
+> **Archiviert am 26.12.2026.** Dieses Repository wird nicht weiterentwickelt. Die veröffentlichten Versionen bis v0.1.1 bleiben verfügbar.
+
 *A sandboxed Python interpreter in pure Go for scripts written by AI agents: no cgo, no file or network access, limits per run. Early stage, not independently reviewed for security. The documentation is in German.*
 
 Ein Python-Interpreter in reinem Go. Er führt Skripte von KI-Agenten in einer Sandbox aus, als Bibliothek in einer Go-Anwendung oder auf der Kommandozeile.
@@ -213,7 +215,6 @@ GPY_CORPUS=/tmp/monty/crates/monty/test_cases go test -run Corpus -v .
 | `internal/vm` | VM, Limits, Speicher-Tracer, eingebaute Typen und Module |
 | `internal/check` | Lint und Typprüfung |
 | `adapters/thinkingcore` | Prototyp: Packs von thinking-core in Python (eigenes Go-Modul) |
-| `adapters/workflow` | Prototyp: Workflows von thinking-core in Python (eigenes Go-Modul) |
 
 ## Lizenz
 
